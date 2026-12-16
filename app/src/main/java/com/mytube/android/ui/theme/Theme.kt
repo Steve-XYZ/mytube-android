@@ -18,27 +18,31 @@ val BrandCoral = Color(0xFFFF4757)
 val BrandPink = Color(0xFFFF2D78)
 
 private val DarkColorScheme = darkColorScheme(
-    primary = BrandCoral,
-    onPrimary = Color.White,
+    primary = Color(0xFFFF8796),
+    onPrimary = Color(0xFF400B1C),
     primaryContainer = Color(0xFF54172A),
     onPrimaryContainer = Color(0xFFFFD9E1),
-    secondary = BrandPink,
-    onSecondary = Color.White,
+    secondary = Color(0xFFFF95C0),
+    onSecondary = Color(0xFF450326),
+    secondaryContainer = Color(0xFF54172A),
+    onSecondaryContainer = Color(0xFFFFD9E1),
     background = Color(0xFF0E0E14),
     onBackground = Color(0xFFF2F0F5),
     surface = Color(0xFF17171F),
     onSurface = Color(0xFFF2F0F5),
     surfaceVariant = Color(0xFF242430),
     onSurfaceVariant = Color(0xFFC9C5D0),
-    outline = Color(0xFF44414E),
+    outline = Color(0xFF948E9C),
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFFD91C55),
+    primary = Color(0xFFC7194D),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFD9E2),
     onPrimaryContainer = Color(0xFF3E0019),
     secondary = Color(0xFFB81763),
+    secondaryContainer = Color(0xFFFFD9E2),
+    onSecondaryContainer = Color(0xFF69002B),
     onSecondary = Color.White,
     background = Color(0xFFF8F7FA),
     onBackground = Color(0xFF1D1B20),

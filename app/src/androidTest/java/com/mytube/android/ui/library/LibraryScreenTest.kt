@@ -1,18 +1,24 @@
 package com.mytube.android.ui.library
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import com.mytube.android.data.browser.Bookmark
 import com.mytube.android.data.browser.BrowserRepository
 import com.mytube.android.data.browser.HistoryEntry
-import com.mytube.android.ui.theme.MyTubeTheme
-import com.mytube.android.ui.theme.ThemeMode
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
+import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
+import com.mytube.android.ui.theme.MyTubeTheme
+import com.mytube.android.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 
@@ -20,6 +26,33 @@ class LibraryScreenTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun savedImageOpensIndependentlyOfItsRemoveAction() {
+        val image = DownloadTask(
+            id = "image",
+            sourceUrl = "https://example.org/sky.png",
+            title = "Night sky",
+            formatPreset = DownloadFormatPreset.ImageOriginal,
+            state = DownloadState.Completed,
+            outputMimeType = "image/png",
+            outputUri = "content://media/external/images/media/1",
+            createdAt = 1,
+            updatedAt = 2,
+        )
+        val downloads = StubDownloadRepository(listOf(image))
+        val model = LibraryViewModel(StubBrowserRepository(emptyList(), emptyList()), downloads)
+        val opened = mutableListOf<DownloadTask>()
+        composeRule.setContent {
+            MyTubeTheme(themeMode = ThemeMode.Dark) {
+                LibraryScreen(model, onOpenUrl = {}, onOpenDownload = { opened.add(it) })
+            }
+        }
+        composeRule.onNodeWithText(image.title).performClick()
+        composeRule.onNodeWithContentDescription("Remove download Night sky").performClick()
+        composeRule.onNodeWithText("Your library is empty").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(listOf(image), opened) }
+    }
 
     @Test
     fun sameUrlCanAppearInBookmarksAndHistory() {
@@ -73,7 +106,10 @@ private class StubDownloadRepository(
     override suspend fun pause(id: String) = false
     override suspend fun resume(id: String) = false
     override suspend fun cancel(id: String) = false
-    override suspend fun delete(id: String) = false
+    override suspend fun delete(id: String): Boolean {
+        downloadFlow.value = downloadFlow.value.filterNot { it.id == id }
+        return true
+    }
 }
 
 private class StubBrowserRepository(

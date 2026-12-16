@@ -3,8 +3,11 @@ package com.mytube.android
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -25,6 +28,8 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -32,6 +37,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
+import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.navigation.AppDestination
 import com.mytube.android.navigation.BrowserDestination
 import com.mytube.android.navigation.DownloadsDestination
@@ -50,8 +57,6 @@ import com.mytube.android.ui.library.LibraryScreen
 import com.mytube.android.ui.library.LibraryViewModel
 import com.mytube.android.ui.settings.SettingsScreen
 import com.mytube.android.ui.theme.ThemeMode
-import com.mytube.android.data.download.DownloadFormatPreset
-import com.mytube.android.data.download.DownloadTask
 import kotlinx.coroutines.launch
 
 @Composable
@@ -144,7 +149,12 @@ fun MyTubeApp(
                 )
             },
         ) { contentPadding ->
-            Box(modifier = Modifier.padding(contentPadding)) {
+            Box(
+                modifier = Modifier
+                    .padding(contentPadding)
+                    .consumeWindowInsets(contentPadding)
+                    .imePadding(),
+            ) {
                 NavDisplay(
                     backStack = backStack,
                     onBack = { backStack.removeLastOrNull() },
@@ -178,6 +188,7 @@ fun MyTubeApp(
                             DownloadsDestination -> NavEntry(key) {
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
+                                    sharedRequestId = sharedDownloadRequest?.takeIf { it.url != null }?.id,
                                     onOpen = openDownload,
                                     onMessage = { message ->
                                         coroutineScope.launch {
@@ -247,10 +258,17 @@ private fun MyTubeNavigationBar(
                 icon = {
                     Icon(
                         imageVector = destination.icon,
-                        contentDescription = label,
+                        contentDescription = null,
                     )
                 },
-                label = { Text(label) },
+                label = {
+                    Text(
+                        text = label,
+                        maxLines = 1,
+                        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp),
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
             )
         }
     }

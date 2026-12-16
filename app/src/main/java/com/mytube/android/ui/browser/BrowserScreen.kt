@@ -1,17 +1,18 @@
 package com.mytube.android.ui.browser
 
 import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.webkit.CookieManager
-import android.webkit.RenderProcessGoneDetail
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -23,7 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -33,10 +37,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -54,13 +58,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -220,28 +227,67 @@ fun BrowserScreen(
     val isBookmarked = activeTab.url in uiState.bookmarkedUrls
 
     Column(modifier = Modifier.fillMaxSize()) {
-        BrowserToolbar(
-            address = uiState.address,
-            activeTab = activeTab,
-            isBookmarked = isBookmarked,
-            onAddressChanged = onAddressChanged,
-            onGo = onGo,
-            onBack = onBack,
-            onForward = onForward,
-            onReload = onReload,
-            onToggleBookmark = onToggleBookmark,
-            onDownloadDetectedMedia = onDownloadDetectedMedia,
-            imageGalleryEnabled = imageGalleryEnabled,
-            onScanPageImages = onScanPageImages,
-        )
-        TabStrip(
-            tabs = uiState.tabs,
-            activeTabId = uiState.activeTabId,
-            canAddTab = uiState.tabs.size < BrowserViewModel.MaxTabs,
-            onAddTab = onAddTab,
-            onSelectTab = onSelectTab,
-            onCloseTab = onCloseTab,
-        )
+        if (activeTab.url != null) {
+            BrowserToolbar(
+                address = uiState.address,
+                activeTab = activeTab,
+                onAddressChanged = onAddressChanged,
+                onGo = onGo,
+                onBack = onBack,
+                onForward = onForward,
+                onReload = onReload,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TabStrip(
+                tabs = uiState.tabs,
+                activeTabId = uiState.activeTabId,
+                onSelectTab = onSelectTab,
+                onCloseTab = onCloseTab,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                enabled = uiState.tabs.size < BrowserViewModel.MaxTabs,
+                onClick = onAddTab,
+            ) {
+                Icon(Icons.Filled.Add, contentDescription = "New tab")
+            }
+            if (activeTab.url != null) {
+                IconButton(onClick = onToggleBookmark) {
+                    Icon(
+                        imageVector = Icons.Filled.Star,
+                        contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
+                        tint = if (isBookmarked) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                if (imageGalleryEnabled) {
+                    IconButton(onClick = onScanPageImages) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_images),
+                            contentDescription = "Scan page images",
+                        )
+                    }
+                }
+                if (activeTab.detectedMedia != null) {
+                    FilledIconButton(onClick = onDownloadDetectedMedia) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_download),
+                            contentDescription = "Download detected media",
+                        )
+                    }
+                }
+            }
+        }
         if (activeTab.isLoading) {
             LinearProgressIndicator(
                 progress = { activeTab.progress / 100f },
@@ -278,12 +324,11 @@ fun BrowserScreen(
                     onRetry = onReload,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .padding(24.dp),
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
                 )
             }
         }
     }
-
 
     if (uiState.imageGallery.isVisible) {
         PageImageGallerySheet(
@@ -298,98 +343,79 @@ fun BrowserScreen(
 private fun BrowserToolbar(
     address: String,
     activeTab: BrowserTab,
-    isBookmarked: Boolean,
     onAddressChanged: (String) -> Unit,
     onGo: () -> Unit,
     onBack: () -> Unit,
     onForward: () -> Unit,
     onReload: () -> Unit,
-    onToggleBookmark: () -> Unit,
-    onDownloadDetectedMedia: () -> Unit,
-    imageGalleryEnabled: Boolean,
-    onScanPageImages: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(start = 4.dp, end = 8.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BrowserIconButton(
-            enabled = activeTab.canGoBack,
-            onClick = onBack,
-        ) {
+        IconButton(enabled = activeTab.canGoBack, onClick = onBack) {
             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
         }
-        BrowserIconButton(
-            enabled = activeTab.canGoForward,
-            onClick = onForward,
-        ) {
+        IconButton(enabled = activeTab.canGoForward, onClick = onForward) {
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
         }
-        BrowserIconButton(onClick = onReload) {
-            Icon(
-                imageVector = if (activeTab.isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                contentDescription = if (activeTab.isLoading) "Stop" else "Reload",
-            )
-        }
-        OutlinedTextField(
-            value = address,
-            onValueChange = onAddressChanged,
-            modifier = Modifier
-                .weight(1f)
-                .height(52.dp),
-            placeholder = { Text(stringResource(R.string.browser_address_hint)) },
-            singleLine = true,
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                imeAction = ImeAction.Go,
-            ),
-            keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                onGo = { onGo() },
-            ),
+        AddressField(
+            address = address,
+            onAddressChanged = onAddressChanged,
+            onGo = onGo,
+            modifier = Modifier.weight(1f),
+            trailingIcon = {
+                IconButton(onClick = onReload) {
+                    Icon(
+                        imageVector = if (activeTab.isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+                        contentDescription = if (activeTab.isLoading) "Stop" else "Reload",
+                    )
+                }
+            },
         )
-        if (activeTab.detectedMedia != null) {
-            IconButton(
-                onClick = onDownloadDetectedMedia,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            listOf(BrandCoral, BrandPink),
-                        ),
-                    ),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_download),
-                    contentDescription = "Download detected media",
-                    tint = Color.White,
-                )
-            }
-        }
-        if (imageGalleryEnabled && activeTab.url != null) {
-            BrowserIconButton(onClick = onScanPageImages) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_images),
-                    contentDescription = "Scan page images",
-                )
-            }
-        }
-        BrowserIconButton(
-            enabled = activeTab.url != null,
-            onClick = onToggleBookmark,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Star,
-                contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                tint = if (isBookmarked) BrandPink else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.graphicsLayer {
-                    alpha = if (isBookmarked) 1f else 0.55f
-                },
-            )
-        }
     }
+}
+
+@Composable
+private fun AddressField(
+    address: String,
+    onAddressChanged: (String) -> Unit,
+    onGo: () -> Unit,
+    modifier: Modifier = Modifier,
+    trailingIcon: (@Composable () -> Unit)? = null,
+) {
+    val focus = LocalFocusManager.current
+    val submit = {
+        focus.clearFocus()
+        onGo()
+    }
+    OutlinedTextField(
+        value = address,
+        onValueChange = onAddressChanged,
+        modifier = modifier,
+        placeholder = {
+            Text(
+                text = stringResource(R.string.browser_address_hint),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        shape = MaterialTheme.shapes.large,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardActions = KeyboardActions(onGo = { submit() }),
+        trailingIcon = trailingIcon ?: {
+            FilledIconButton(onClick = submit) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = stringResource(R.string.content_description_go),
+                )
+            }
+        },
+    )
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -509,84 +535,73 @@ private fun ImageGalleryWebView(
 }
 
 @Composable
-private fun BrowserIconButton(
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-    content: @Composable () -> Unit,
-) {
-    IconButton(
-        enabled = enabled,
-        onClick = onClick,
-        modifier = Modifier.size(40.dp),
-        content = content,
-    )
-}
-
-@Composable
 private fun TabStrip(
     tabs: List<BrowserTab>,
     activeTabId: Long,
-    canAddTab: Boolean,
-    onAddTab: () -> Unit,
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surface)
-            .horizontalScroll(rememberScrollState())
-            .padding(start = 8.dp, end = 4.dp, bottom = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        tabs.forEach { tab ->
-            val active = tab.id == activeTabId
-            Card(
-                modifier = Modifier
-                    .width(150.dp)
-                    .clickable { onSelectTab(tab.id) },
-                colors = CardDefaults.cardColors(
-                    containerColor = if (active) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                ),
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+    val scroll = rememberScrollState()
+    val activeIndex = tabs.indexOfFirst { it.id == activeTabId }
+    BoxWithConstraints(modifier = modifier) {
+        val tabWidth = minOf(maxWidth, 160.dp)
+        val gap = 6.dp
+        val stride = with(LocalDensity.current) { tabWidth.roundToPx() + gap.roundToPx() }
+        // Page actions can narrow the strip without changing the selected tab.
+        LaunchedEffect(activeIndex, activeTabId, maxWidth, stride) {
+            scroll.scrollTo(activeIndex * stride)
+        }
+        Row(
+            modifier = Modifier.horizontalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            tabs.forEach { tab ->
+                val active = tab.id == activeTabId
+                Card(
+                    modifier = Modifier
+                        .width(tabWidth)
+                        .selectable(
+                            selected = active,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(tab.id) },
+                        ),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (active) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
+                    ),
                 ) {
-                    Text(
-                        text = tab.title,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    IconButton(
-                        onClick = { onCloseTab(tab.id) },
-                        modifier = Modifier.size(34.dp),
+                    Row(
+                        modifier = Modifier.padding(start = 12.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            Icons.Filled.Close,
-                            contentDescription = "Close ${tab.title}",
-                            modifier = Modifier.size(18.dp),
+                        Text(
+                            text = tab.title,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.labelLarge,
                         )
+                        IconButton(
+                            onClick = { onCloseTab(tab.id) },
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "Close ${tab.title}",
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
         }
-        IconButton(
-            enabled = canAddTab,
-            onClick = onAddTab,
-        ) {
-            Icon(Icons.Filled.Add, contentDescription = "New tab")
-        }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NewTabPage(
     address: String,
@@ -598,79 +613,57 @@ private fun NewTabPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .padding(horizontal = 20.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BrandWordmark()
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(R.string.browser_tagline),
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = stringResource(R.string.browser_intro),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(24.dp))
-        Row(
+        Spacer(modifier = Modifier.height(20.dp))
+        AddressField(
+            address = address,
+            onAddressChanged = onAddressChanged,
+            onGo = onGo,
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedTextField(
-                value = address,
-                onValueChange = onAddressChanged,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text(stringResource(R.string.browser_address_hint)) },
-                singleLine = true,
-                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                    imeAction = ImeAction.Go,
-                ),
-                keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                    onGo = { onGo() },
-                ),
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Button(
-                onClick = onGo,
-                modifier = Modifier.height(56.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = BrandCoral,
-                    contentColor = Color.White,
-                ),
-            ) {
-                Text(stringResource(R.string.browser_go))
-                Spacer(modifier = Modifier.width(4.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = stringResource(R.string.content_description_go),
-                )
-            }
-        }
+        )
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
         Text(
             text = stringResource(R.string.browser_starting_points),
             modifier = Modifier.fillMaxWidth(),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Spacer(modifier = Modifier.height(14.dp))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            maxItemsInEachRow = 2,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            startingPoints.forEachIndexed { index, point ->
-                StartingPointCard(
-                    point = point,
-                    accent = if (index % 2 == 0) BrandCoral else BrandPink,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onOpenStartingPoint(point.url) },
-                )
+        Spacer(modifier = Modifier.height(12.dp))
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val columns = if (maxWidth >= 304.dp * LocalDensity.current.fontScale) 2 else 1
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                maxItemsInEachRow = columns,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                startingPoints.forEachIndexed { index, point ->
+                    StartingPointCard(
+                        point = point,
+                        accent = if (index % 2 == 0) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.secondary
+                        },
+                        modifier = if (columns == 1) {
+                            Modifier.weight(1f)
+                        } else {
+                            Modifier.weight(1f).fillMaxRowHeight()
+                        },
+                        onClick = { onOpenStartingPoint(point.url) },
+                    )
+                }
             }
         }
     }
@@ -706,22 +699,24 @@ private fun StartingPointCard(
     onClick: () -> Unit,
 ) {
     Card(
-        modifier = modifier.clickable(onClick = onClick),
+        onClick = onClick,
+        modifier = modifier,
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface,
         ),
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.14f))
-                    .padding(9.dp),
+                    .size(34.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = point.name.take(1),
@@ -760,7 +755,7 @@ private fun PageErrorCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(

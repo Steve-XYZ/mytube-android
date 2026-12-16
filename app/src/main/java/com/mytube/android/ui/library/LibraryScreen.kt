@@ -1,6 +1,5 @@
 package com.mytube.android.ui.library
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,9 +12,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,16 +27,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytube.android.R
-import com.mytube.android.ui.components.EmptyStateScreen
+import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.data.download.DownloadTask
+import com.mytube.android.ui.components.EmptyStateCard
 import java.text.DateFormat
 import java.util.Date
-import com.mytube.android.data.download.DownloadTask
 
 @Composable
 fun LibraryScreen(
@@ -45,16 +49,6 @@ fun LibraryScreen(
     onOpenDownload: (DownloadTask) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-
-    if (uiState.downloads.isEmpty() && uiState.bookmarks.isEmpty() && uiState.history.isEmpty()) {
-        EmptyStateScreen(
-            title = stringResource(R.string.library_title),
-            emptyTitle = stringResource(R.string.library_empty_title),
-            emptyBody = stringResource(R.string.library_empty_body),
-            icon = Icons.AutoMirrored.Filled.List,
-        )
-        return
-    }
 
     LazyColumn(
         modifier = Modifier
@@ -65,10 +59,20 @@ fun LibraryScreen(
         item {
             Text(
                 text = stringResource(R.string.library_title),
-                modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
+                modifier = Modifier.padding(top = 24.dp, bottom = 8.dp).semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
+        }
+
+        if (uiState.downloads.isEmpty() && uiState.bookmarks.isEmpty() && uiState.history.isEmpty()) {
+            item {
+                EmptyStateCard(
+                    title = stringResource(R.string.library_empty_title),
+                    body = stringResource(R.string.library_empty_body),
+                    icon = Icons.AutoMirrored.Filled.List,
+                )
+            }
         }
 
         if (uiState.downloads.isNotEmpty()) {
@@ -90,14 +94,25 @@ fun LibraryScreen(
                 }
                 LibraryEntryCard(
                     title = download.title,
+                    removeLabel = stringResource(R.string.library_remove_download, download.title),
                     url = download.fileName ?: download.sourceUrl,
                     supportingText = "${download.formatPreset.displayName} · $downloadedAt",
                     leadingIcon = {
-                        Icon(
-                            Icons.Filled.PlayArrow,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
+                        if (download.formatPreset == DownloadFormatPreset.ImageOriginal ||
+                            download.outputMimeType?.startsWith("image/") == true
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_images),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            Icon(
+                                Icons.Filled.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     },
                     onOpen = { onOpenDownload(download) },
                     onDelete = { viewModel.removeDownload(download.id) },
@@ -118,6 +133,7 @@ fun LibraryScreen(
             ) { bookmark ->
                 LibraryEntryCard(
                     title = bookmark.title,
+                    removeLabel = stringResource(R.string.library_remove_bookmark, bookmark.title),
                     url = bookmark.url,
                     leadingIcon = {
                         Icon(
@@ -163,6 +179,7 @@ fun LibraryScreen(
                 }
                 LibraryEntryCard(
                     title = historyEntry.title,
+                    removeLabel = stringResource(R.string.library_remove_history, historyEntry.title),
                     url = historyEntry.url,
                     supportingText = "$visited · ${
                         resources.getQuantityString(
@@ -193,7 +210,7 @@ private fun SectionTitle(
 ) {
     Text(
         text = "$title · $count",
-        modifier = modifier.padding(vertical = 8.dp),
+        modifier = modifier.padding(vertical = 8.dp).semantics { heading() },
         style = MaterialTheme.typography.titleMedium,
         fontWeight = FontWeight.SemiBold,
     )
@@ -203,15 +220,16 @@ private fun SectionTitle(
 private fun LibraryEntryCard(
     title: String,
     url: String,
+    removeLabel: String,
     supportingText: String? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     onOpen: () -> Unit,
     onDelete: () -> Unit,
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen),
+        onClick = onOpen,
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Row(
             modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 14.dp),
@@ -225,7 +243,8 @@ private fun LibraryEntryCard(
             ) {
                 Text(
                     text = title,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -240,12 +259,12 @@ private fun LibraryEntryCard(
                     Text(
                         text = it,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Filled.Close, contentDescription = "Remove")
+                Icon(Icons.Filled.Close, contentDescription = removeLabel)
             }
         }
     }
