@@ -131,6 +131,13 @@ class BrowserRuntimeTest {
         back()
         waitFor("Back cancels edit on current page") { page.url == "$external/redirect" && !activity.isFinishing }
         field.assertTextContains("$external/redirect")
+
+        // Exercise the reverse transition, starting in the ordinary browser.
+        field.performClick().performTextReplacement("second draft")
+        rule.runOnIdle { page.evaluateJavascript("location.replace('$mobile/return')", null) }
+        waitFor("return from external origin") { vm.uiState.value.activeTab.committedOrigin == mobile }
+        field.assertIsFocused().assertTextContains("second draft")
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
     }
 
     @Test fun generatedVideoPlaysAndReturnsAfterRotation() {

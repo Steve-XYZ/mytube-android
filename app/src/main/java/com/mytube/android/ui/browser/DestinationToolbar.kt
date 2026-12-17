@@ -58,8 +58,8 @@ import com.mytube.android.R
 internal class AddressDraft {
     var value by mutableStateOf<TextFieldValue?>(null)
 
-    fun begin(address: String) {
-        if (value == null) value = TextFieldValue(address, TextRange(0, address.length))
+    fun editPlainText(text: String) {
+        value = TextFieldValue(text, TextRange(text.length))
     }
 }
 
@@ -83,10 +83,11 @@ internal fun DestinationToolbar(
     val origin = requireNotNull(tab.committedOrigin ?: tab.openingOrigin())
     val address = requireNotNull(tab.url)
     val focus = LocalFocusManager.current
-    val editing = draft.value != null
+    var editing by remember { mutableStateOf(draft.value != null) }
     var expanded by remember { mutableStateOf(false) }
     fun collapse() {
         focus.clearFocus()
+        editing = false
         draft.value = null
         expanded = false
     }
@@ -115,7 +116,7 @@ internal fun DestinationToolbar(
                         .fillMaxWidth().heightIn(min = barHeight)
                         .clickable(role = Role.Button, onClickLabel = "Edit address") {
                             expanded = false
-                            draft.begin(address)
+                            editing = true
                         }
                         .semantics { contentDescription = "Edit address, $origin" },
                     verticalArrangement = Arrangement.Center,
@@ -157,7 +158,7 @@ internal fun DestinationToolbar(
                 }
             }
             if (editing) {
-                DestinationEditor(draft) { if (onSubmit(it)) collapse() }
+                DestinationEditor(draft, address) { if (onSubmit(it)) collapse() }
             }
             if (expanded) {
                 tabs()
@@ -167,7 +168,7 @@ internal fun DestinationToolbar(
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward")
                     }
                     IconButton(onClick = { collapse(); onReload() }) {
-                        if (tab.isLoading) Icon(Icons.Default.Close, "Stop")
+                        if (tab.isLoading) Icon(painterResource(R.drawable.ic_stop), "Stop")
                         else Icon(Icons.Default.Refresh, "Reload")
                     }
                     IconButton(onClick = onBookmark) {
@@ -196,10 +197,12 @@ internal fun OriginText(origin: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun DestinationEditor(
     draft: AddressDraft,
+    address: String,
     modifier: Modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
     onSubmit: (String) -> Unit,
 ) {
-    val value = draft.value ?: return
+    // Focusing a URL is not a draft. Until a user edits it, track the page address.
+    val value = draft.value ?: remember(address) { TextFieldValue(address, TextRange(0, address.length)) }
     val requester = remember { FocusRequester() }
     OutlinedTextField(
         value = value,

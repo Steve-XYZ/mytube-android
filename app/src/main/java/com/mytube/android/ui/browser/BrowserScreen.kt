@@ -256,7 +256,7 @@ fun BrowserScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (!home && toolbarOrigin != null) {
-            key(activeTab.id) {
+            key(activeTab.id, toolbarOrigin) {
                 DestinationToolbar(
                     point = destination,
                     draft = draft,
@@ -438,7 +438,8 @@ private fun BrowserToolbar(
     ) {
         // Keep the editable value separate from the live origin pinned above this row.
         // A redirect can change toolbar type while the user is typing.
-        if (draft.value != null) {
+        var editingHere by remember(activeTab.id, activeTab.url) { mutableStateOf(false) }
+        if (draft.value != null && !editingHere) {
             val focus = LocalFocusManager.current
             fun cancel() {
                 focus.clearFocus()
@@ -448,7 +449,7 @@ private fun BrowserToolbar(
             IconButton(onClick = { cancel() }) {
                 Icon(Icons.Default.Close, "Cancel editing")
             }
-            DestinationEditor(draft, Modifier.weight(1f)) { if (onSubmit(it)) cancel() }
+            DestinationEditor(draft, address, Modifier.weight(1f)) { if (onSubmit(it)) cancel() }
             ReloadAction(activeTab, onReload)
         } else {
             IconButton(enabled = activeTab.canGoBack || activeTab.homeLink != null, onClick = onBack) {
@@ -459,9 +460,17 @@ private fun BrowserToolbar(
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
             }
             AddressField(
-                address = address,
-                onAddressChanged = onAddressChanged,
-                onGo = onGo,
+                address = draft.value?.text ?: address,
+                onAddressChanged = {
+                    editingHere = true
+                    draft.editPlainText(it)
+                },
+                onCancel = { draft.value = null },
+                onGo = {
+                    draft.value?.let { onAddressChanged(it.text) }
+                    draft.value = null
+                    onGo()
+                },
                 modifier = Modifier.weight(1f),
                 trailingIcon = { ReloadAction(activeTab, onReload) },
             )
@@ -472,10 +481,8 @@ private fun BrowserToolbar(
 @Composable
 private fun ReloadAction(tab: BrowserTab, onReload: () -> Unit) {
     IconButton(onClick = onReload) {
-        Icon(
-            imageVector = if (tab.isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-            contentDescription = if (tab.isLoading) "Stop" else "Reload",
-        )
+        if (tab.isLoading) Icon(painterResource(R.drawable.ic_stop), "Stop")
+        else Icon(Icons.Filled.Refresh, "Reload")
     }
 }
 
@@ -485,12 +492,16 @@ private fun AddressField(
     onAddressChanged: (String) -> Unit,
     onGo: () -> Unit,
     modifier: Modifier = Modifier,
+    onCancel: () -> Unit = {},
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val focus = LocalFocusManager.current
     var editing by remember { mutableStateOf(false) }
     val addressLabel = stringResource(R.string.browser_address_hint)
-    BackHandler(enabled = editing) { focus.clearFocus() }
+    BackHandler(enabled = editing) {
+        focus.clearFocus()
+        onCancel()
+    }
     val submit = {
         focus.clearFocus()
         onGo()
