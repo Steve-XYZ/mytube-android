@@ -51,7 +51,10 @@ jobs:
           for i in {1..90}; do
             if ! kill -0 "$pid" 2>/dev/null; then break; fi
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && adb shell pm path android | grep -q package; then
-              adb shell input keyevent 82
+              adb shell svc power stayon true
+              adb shell settings put system screen_off_timeout 1800000
+              adb shell input keyevent KEYCODE_WAKEUP
+              adb shell wm dismiss-keyguard
               adb shell settings put secure show_ime_with_hard_keyboard 1
               adb shell dumpsys webviewupdate | head -10
               adb shell pm list packages | grep -i talkback || true
@@ -75,6 +78,11 @@ jobs:
         run: |
           adb install -r -t app/build/outputs/apk/debug/*x86_64*.apk
           adb install -r -t app/build/outputs/apk/androidTest/debug/*.apk
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell input keyevent KEYCODE_HOME
+          adb shell dumpsys power | grep -m1 mWakefulness
+          adb shell dumpsys window | grep -m1 mCurrentFocus || true
           pkg=com.mytube.android
           suite="$pkg.ui.browser.BrowserRuntimeTest,$pkg.ui.browser.DestinationToolbarTest,$pkg.share.LinkClipboardAccessTest,$pkg.data.download.DownloadDatabaseTest"
           adb shell am instrument -w -e ephemeral true -e class "$suite" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
@@ -82,9 +90,10 @@ jobs:
             adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService
             adb shell settings put secure accessibility_enabled 1
             sleep 6
-            adb shell input keyevent BACK
+            adb shell input keyevent KEYCODE_HOME
             adb shell am instrument -w -e ephemeral true -e talkback true -e class "$pkg.ui.browser.BrowserRuntimeTest#selectingTheCurrentAddressDoesNotCreateADraft" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/focus.txt"
           fi
+          adb shell dumpsys window | grep -m1 mCurrentFocus || true
           adb logcat -d -s MyTubeRuntime:I AndroidRuntime:E
           if [[ -f "$RUNNER_TEMP/focus.txt" ]]; then grep -F 'OK (1 test)' "$RUNNER_TEMP/focus.txt"; fi
           grep -Eq 'OK \([1-9][0-9]* tests\)' "$RUNNER_TEMP/tests.txt"

@@ -74,6 +74,7 @@ class BrowserRuntimeTest {
 
     private fun launchFixture(html: String) {
         disposableOnly()
+        waitFor("active browser window") { activity.hasWindowFocus() }
         // Materialize an empty tab first so the fixture is installed before tapping the real tile.
         rule.runOnIdle { vm.onPageStarted(1, "about:blank") }
         waitFor("empty WebView") { findWebView(activity.window.decorView) != null }
@@ -119,11 +120,16 @@ class BrowserRuntimeTest {
             }
             return null
         }
-        val node = requireNotNull(findOrigin(requireNotNull(automation.rootInActiveWindow)))
-        if (!node.isAccessibilityFocused) {
-            assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+        val deadline = SystemClock.elapsedRealtime() + 10000
+        while (true) {
+            val node = automation.rootInActiveWindow?.let { findOrigin(it) }
+            if (node != null) {
+                if (!node.isAccessibilityFocused) node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
+                if (node.refresh() && node.isAccessibilityFocused) break
+            }
+            check(SystemClock.elapsedRealtime() < deadline) { "Missing accessibility focus on the editable origin" }
+            SystemClock.sleep(150)
         }
-        assertTrue(node.refresh() && node.isAccessibilityFocused)
         Log.i("MyTubeRuntime", "Verified accessibility focus on editable origin with TalkBack active")
     }
 
