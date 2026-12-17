@@ -101,6 +101,22 @@ class BrowserRuntimeTest {
 
     private fun back() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
+    @Test fun selectingTheCurrentAddressDoesNotCreateADraft() {
+        launchFixture("<title>Fixture</title><p>Offline page</p>")
+        rule.onNodeWithContentDescription("Edit address, $home").performClick()
+        val field = rule.onNode(hasSetTextAction())
+        field.assertIsFocused().assertTextContains("$home/")
+        waitFor("keyboard open for selected URL") { ime() }
+        rule.runOnIdle { page.evaluateJavascript("location.replace('$external/redirect')", null) }
+        waitFor("external origin replaces untouched selection") {
+            page.url == "$external/redirect" && vm.uiState.value.activeTab.url == page.url
+        }
+        rule.onNodeWithText(external).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel editing").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        field.assertIsNotFocused().assertTextContains("$external/redirect")
+    }
+
     @Test fun draftFollowsRedirectsButCannotSupplyIdentity() {
         launchFixture("<title>Fixture</title><p>Offline page</p>")
         rule.onNodeWithContentDescription("Edit address, $home").performClick()

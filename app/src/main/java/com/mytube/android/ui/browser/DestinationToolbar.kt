@@ -201,12 +201,15 @@ internal fun DestinationEditor(
     modifier: Modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
     onSubmit: (String) -> Unit,
 ) {
-    // Focusing a URL is not a draft. Until a user edits it, track the page address.
-    val value = draft.value ?: remember(address) { TextFieldValue(address, TextRange(0, address.length)) }
+    // Selection and IME events alone must never pin an old URL across a redirect.
+    var selection by remember(address) { mutableStateOf(TextFieldValue(address, TextRange(0, address.length))) }
+    val value = draft.value ?: selection
     val requester = remember { FocusRequester() }
     OutlinedTextField(
         value = value,
-        onValueChange = { draft.value = it },
+        onValueChange = {
+            if (draft.value == null && it.text == address) selection = it else draft.value = it
+        },
         modifier = modifier.focusRequester(requester).semantics { contentDescription = "Search or type URL" },
         shape = MaterialTheme.shapes.large,
         singleLine = true,
