@@ -2,6 +2,9 @@ package com.mytube.android.ui.library
 
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -50,6 +53,10 @@ class LibraryScreenTest {
         }
         composeRule.onNodeWithText(image.title).performClick()
         composeRule.onNodeWithContentDescription("Remove download Night sky").performClick()
+        composeRule.onNodeWithText("Remove from MyTube?").assertIsDisplayed()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithContentDescription("Remove download Night sky").performClick()
+        composeRule.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performClick()
         composeRule.onNodeWithText("Your library is empty").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(listOf(image), opened) }
     }

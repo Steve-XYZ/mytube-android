@@ -7,13 +7,14 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,20 +54,31 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -85,7 +97,7 @@ private data class StartingPoint(
 )
 
 private val startingPoints = listOf(
-    StartingPoint("YouTube", "Videos · Shorts · Live", "https://www.youtube.com"),
+    StartingPoint("YouTube", "Videos · Shorts", "https://www.youtube.com"),
     StartingPoint("Instagram", "Reels · Posts", "https://www.instagram.com"),
     StartingPoint("TikTok", "Videos", "https://www.tiktok.com"),
     StartingPoint("X", "Video posts", "https://x.com"),
@@ -225,6 +237,9 @@ fun BrowserScreen(
 ) {
     val activeTab = uiState.activeTab
     val isBookmarked = activeTab.url in uiState.bookmarkedUrls
+    val focus = LocalFocusManager.current
+    BackHandler(enabled = activeTab.canGoBack, onBack = onBack)
+    LaunchedEffect(activeTab.id) { focus.clearFocus() }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (activeTab.url != null) {
@@ -307,7 +322,10 @@ fun BrowserScreen(
                     address = uiState.address,
                     onAddressChanged = onAddressChanged,
                     onGo = onGo,
-                    onOpenStartingPoint = onOpenStartingPoint,
+                    onOpenStartingPoint = { url ->
+                        focus.clearFocus()
+                        onOpenStartingPoint(url)
+                    },
                 )
             } else if (!activeTab.rendererGone) {
                 key(activeTab.id) {
@@ -388,6 +406,9 @@ private fun AddressField(
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val focus = LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
+    val addressLabel = stringResource(R.string.browser_address_hint)
+    BackHandler(enabled = editing) { focus.clearFocus() }
     val submit = {
         focus.clearFocus()
         onGo()
@@ -395,17 +416,23 @@ private fun AddressField(
     OutlinedTextField(
         value = address,
         onValueChange = onAddressChanged,
-        modifier = modifier,
+        modifier = modifier
+            .onFocusChanged { editing = it.isFocused }
+            .semantics { contentDescription = addressLabel },
         placeholder = {
             Text(
-                text = stringResource(R.string.browser_address_hint),
+                text = addressLabel,
+                modifier = Modifier.clearAndSetSemantics {},
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         shape = MaterialTheme.shapes.large,
         singleLine = true,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Uri,
+            imeAction = ImeAction.Go,
+        ),
         keyboardActions = KeyboardActions(onGo = { submit() }),
         trailingIcon = trailingIcon ?: {
             FilledIconButton(onClick = submit) {
@@ -613,7 +640,7 @@ private fun NewTabPage(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 24.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BrandWordmark()
@@ -624,7 +651,7 @@ private fun NewTabPage(
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         AddressField(
             address = address,
             onAddressChanged = onAddressChanged,
@@ -632,10 +659,10 @@ private fun NewTabPage(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
         Text(
             text = stringResource(R.string.browser_starting_points),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
@@ -708,7 +735,7 @@ private fun StartingPointCard(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 14.dp),
+                .padding(horizontal = 12.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -720,6 +747,7 @@ private fun StartingPointCard(
             ) {
                 Text(
                     text = point.name.take(1),
+                    modifier = Modifier.clearAndSetSemantics {},
                     color = accent,
                     fontWeight = FontWeight.Bold,
                 )
@@ -760,6 +788,10 @@ private fun PageErrorCard(
         ) {
             Text(
                 text = "Unable to open this page",
+                modifier = Modifier.semantics {
+                    heading()
+                    liveRegion = LiveRegionMode.Polite
+                },
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )

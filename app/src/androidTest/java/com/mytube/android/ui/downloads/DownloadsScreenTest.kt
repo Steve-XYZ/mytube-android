@@ -8,10 +8,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.Density
@@ -30,9 +35,10 @@ class DownloadsScreenTest {
     val composeRule = createComposeRule()
 
     private val sourceUrl = "https://example.org/clip"
-    private val requestId = mutableStateOf<Long?>(null)
     private val state = mutableStateOf(DownloadsUiState(sourceUrl = sourceUrl))
     private val retried = mutableListOf<String>()
+    private val paused = mutableListOf<String>()
+    private val cancelled = mutableListOf<String>()
     private val submitted = mutableListOf<DownloadFormatPreset>()
 
     @Test
@@ -76,7 +82,7 @@ class DownloadsScreenTest {
             updatedAt = 2,
         )
         state.value = state.value.copy(downloads = listOf(failed))
-        requestId.value = 1
+        state.value = state.value.copy(sharedRequestId = 1)
         showCompactScreen(theme = ThemeMode.Dark)
         composeRule.onNode(hasScrollToIndexAction()).performScrollToKey(failed.id)
         composeRule.onNodeWithText("Retry")
@@ -86,27 +92,67 @@ class DownloadsScreenTest {
             .performClick()
         composeRule.runOnIdle {
             assertEquals(listOf(failed.id), retried)
-            requestId.value = 2
+            state.value = state.value.copy(sharedRequestId = 2)
         }
         composeRule.onNodeWithText(sourceUrl).assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
     }
 
-    private fun showCompactScreen(theme: ThemeMode = ThemeMode.Light) {
+    @Test
+    fun runningActionsFitAfterShareWithLargeTextAndKeepTaskIdentity() {
+        val running = DownloadTask(
+            id = "running",
+            sourceUrl = sourceUrl,
+            title = "Morning walk through the mountains",
+            formatPreset = DownloadFormatPreset.Video720p,
+            state = DownloadState.Running,
+            progress = 62,
+            etaSeconds = 83,
+            createdAt = 1,
+            updatedAt = 2,
+        )
+        state.value = state.value.copy(downloads = listOf(running), sharedRequestId = 1)
+        // Allow 152 dp for system bars and app navigation on a 320 × 640 dp phone.
+        showCompactScreen(theme = ThemeMode.Dark, height = 488)
+        composeRule.onNodeWithText("Shared link").assertIsDisplayed()
+        composeRule.onNodeWithText("62% · 01:23 left").assertIsDisplayed()
+        listOf("Pause ${running.title}", "Cancel download of ${running.title}").forEach { label ->
+            composeRule.onNodeWithContentDescription(label)
+                .assertIsDisplayed()
+                .assertWidthIsAtLeast(48.dp)
+                .assertHeightIsAtLeast(48.dp)
+                .performClick()
+        }
+        composeRule.runOnIdle {
+            assertEquals(listOf(running.id), paused)
+            assertEquals(listOf(running.id), cancelled)
+            assertEquals(0, submitted.size)
+        }
+    }
+
+    @Test
+    fun doneDismissesUrlEditingWithoutStartingADownload() {
+        showCompactScreen()
+        composeRule.onNodeWithText(sourceUrl).performClick().assertIsFocused()
+        composeRule.onNodeWithText(sourceUrl).performImeAction()
+        composeRule.onNodeWithText(sourceUrl).assertIsNotFocused()
+        composeRule.runOnIdle { assertEquals(0, submitted.size) }
+    }
+
+    private fun showCompactScreen(theme: ThemeMode = ThemeMode.Light, height: Int = 340) {
         composeRule.setContent {
             val largeText = Density(LocalDensity.current.density, fontScale = 1.5f)
             CompositionLocalProvider(LocalDensity provides largeText) {
                 MyTubeTheme(themeMode = theme) {
-                    Box(modifier = Modifier.size(width = 320.dp, height = 340.dp)) {
+                    Box(modifier = Modifier.size(width = 320.dp, height = height.dp)) {
                         DownloadsScreen(
                             uiState = state.value,
-                            sharedRequestId = requestId.value,
                             onSourceUrlChanged = { state.value = state.value.copy(sourceUrl = it) },
                             onFormatSelected = { state.value = state.value.copy(formatPreset = it) },
                             onEnqueue = { submitted.add(state.value.formatPreset) },
-                            onPause = {},
+                            onPause = { paused.add(it) },
                             onResume = { retried.add(it) },
-                            onCancel = {},
+                            onCancel = { cancelled.add(it) },
                             onDelete = {},
                             onOpen = {},
                         )

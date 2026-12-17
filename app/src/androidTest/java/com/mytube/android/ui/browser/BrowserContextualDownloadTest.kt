@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -13,6 +15,8 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.mytube.android.ui.theme.MyTubeTheme
@@ -33,6 +37,8 @@ class BrowserContextualDownloadTest {
         val mediaUrl = "https://example.org/clip"
         val activeTab = mutableStateOf(BrowserTab(id = 2))
 
+        val address = mutableStateOf("")
+        var submitted: String? = null
         var downloadClicks = 0
         var galleryClicks = 0
         composeRule.setContent {
@@ -42,11 +48,11 @@ class BrowserContextualDownloadTest {
                         uiState = BrowserUiState(
                             tabs = listOf(BrowserTab(id = 1), activeTab.value),
                             activeTabId = 2,
-                            address = activeTab.value.url.orEmpty(),
+                            address = activeTab.value.url ?: address.value,
                         ),
                         session = session,
-                        onAddressChanged = {},
-                        onGo = {},
+                        onAddressChanged = { address.value = it },
+                        onGo = { submitted = address.value },
                         onOpenStartingPoint = {},
                         onAddTab = {},
                         onSelectTab = {},
@@ -65,7 +71,12 @@ class BrowserContextualDownloadTest {
             }
         }
 
-        composeRule.onNode(hasSetTextAction()).assertIsDisplayed()
+        val field = composeRule.onNodeWithContentDescription("Search or type URL")
+        field.assertIsDisplayed().performClick().assertIsFocused()
+        field.performTextInput(mediaUrl)
+        field.performImeAction()
+        field.assertIsNotFocused()
+        composeRule.runOnIdle { assertEquals(mediaUrl, submitted) }
         composeRule.runOnIdle {
             activeTab.value = BrowserTab(
                 id = 2,

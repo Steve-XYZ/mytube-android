@@ -14,8 +14,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-val BrandCoral = Color(0xFFFF4757)
-val BrandPink = Color(0xFFFF2D78)
+val BrandCoral = Color(0xFFE12D44)
+val BrandPink = Color(0xFFE51F68)
 
 private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFFFF8796),

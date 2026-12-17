@@ -23,6 +23,7 @@ data class DownloadsUiState(
     val sourceUrl: String = "",
     val formatPreset: DownloadFormatPreset = DownloadFormatPreset.Video720p,
     val isSubmitting: Boolean = false,
+    val sharedRequestId: Long? = null,
 )
 
 private data class DownloadInputState(
@@ -30,6 +31,7 @@ private data class DownloadInputState(
     val selectedFormat: DownloadFormatPreset? = null,
     val refererUrl: String? = null,
     val isSubmitting: Boolean = false,
+    val sharedRequestId: Long? = null,
 )
 
 class DownloadsViewModel(
@@ -51,6 +53,7 @@ class DownloadsViewModel(
             sourceUrl = input.sourceUrl,
             formatPreset = input.selectedFormat ?: settings.defaultDownloadFormat,
             isSubmitting = input.isSubmitting,
+            sharedRequestId = input.sharedRequestId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -58,10 +61,11 @@ class DownloadsViewModel(
         initialValue = DownloadsUiState(),
     )
 
-    fun updateSourceUrl(value: String) {
+    fun updateSourceUrl(value: String, sharedRequestId: Long? = null) {
         inputState.update {
             it.copy(
                 sourceUrl = value,
+                sharedRequestId = sharedRequestId,
                 selectedFormat = it.selectedFormat?.takeIf(DownloadFormatPreset::userSelectable),
                 refererUrl = null,
             )
@@ -90,17 +94,22 @@ class DownloadsViewModel(
             return
         }
         if (inputState.value.isSubmitting) return
-        inputState.update { it.copy(isSubmitting = true) }
+        val submission = inputState.value.copy(isSubmitting = true)
+        inputState.value = submission
         viewModelScope.launch {
             runCatching {
                 coordinator.enqueue(
                     sourceUrl = normalized,
                     formatPreset = formatPreset,
-                    refererUrl = inputState.value.refererUrl,
+                    refererUrl = submission.refererUrl,
                 )
             }.onSuccess {
-                inputState.value = DownloadInputState()
-                messageChannel.send("Download added to the queue.")
+                // An edit or a second share (even of the same URL) belongs to the next request.
+                if (submission.sourceUrl == sourceUrl &&
+                    inputState.compareAndSet(submission, DownloadInputState())
+                ) {
+                    messageChannel.send("Download added to the queue.")
+                }
             }.onFailure {
                 messageChannel.send("The download could not be queued.")
             }

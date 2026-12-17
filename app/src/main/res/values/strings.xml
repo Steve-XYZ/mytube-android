@@ -13,7 +13,11 @@
     <string name="downloads_url_label">Media page URL</string>
     <string name="downloads_add">Add download</string>
     <string name="downloads_adding">Adding…</string>
-    <string name="downloads_queue">Queue</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_item">%1$s %2$s</string>
+    <string name="remove_media_title">Remove from MyTube?</string>
+    <string name="remove_media_message">“%1$s” will leave Downloads and Library. The file will stay on your device.</string>
     <string name="library_title">Library</string>
     <string name="library_empty_title">Your library is empty</string>
     <string name="library_empty_body">Downloads, bookmarks and browsing history will appear here.</string>

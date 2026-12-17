@@ -3,11 +3,11 @@ package com.mytube.android
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -27,8 +27,11 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -126,15 +129,13 @@ fun MyTubeApp(
     }
     LaunchedEffect(sharedDownloadRequest?.id) {
         val request = sharedDownloadRequest ?: return@LaunchedEffect
-        request.url?.let { url ->
-            downloadsViewModel.updateSourceUrl(url)
+        if (request.url != null) {
+            downloadsViewModel.updateSourceUrl(request.url, request.id)
             backStack.navigateTo(DownloadsDestination)
-            snackbarHostState.showSnackbar(
-                "Shared link ready. Choose a format to download.",
-            )
-        } ?: snackbarHostState.showSnackbar(
-            "The shared text does not contain a valid media URL.",
-        )
+            snackbarHostState.currentSnackbarData?.dismiss()
+        } else {
+            snackbarHostState.showSnackbar("The shared text does not contain a valid media URL.")
+        }
         onSharedDownloadConsumed(request.id)
     }
 
@@ -188,7 +189,6 @@ fun MyTubeApp(
                             DownloadsDestination -> NavEntry(key) {
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
-                                    sharedRequestId = sharedDownloadRequest?.takeIf { it.url != null }?.id,
                                     onOpen = openDownload,
                                     onMessage = { message ->
                                         coroutineScope.launch {
@@ -249,27 +249,38 @@ private fun MyTubeNavigationBar(
     currentDestination: AppDestination,
     onDestinationSelected: (AppDestination) -> Unit,
 ) {
-    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-        topLevelDestinations.forEach { destination ->
-            val label = stringResource(destination.label)
-            NavigationBarItem(
-                selected = currentDestination == destination,
-                onClick = { onDestinationSelected(destination) },
-                icon = {
-                    Icon(
-                        imageVector = destination.icon,
-                        contentDescription = null,
-                    )
-                },
-                label = {
-                    Text(
-                        text = label,
-                        maxLines = 1,
-                        autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp),
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-            )
+    BoxWithConstraints {
+        // Scale all labels together so the longest destination fits at large font sizes.
+        val labels = topLevelDestinations.map { stringResource(it.label) }
+        val style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
+        val measurer = rememberTextMeasurer()
+        val widest = labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }
+        val labelSize = with(LocalDensity.current) {
+            val available = (maxWidth / labels.size - 8.dp).toPx()
+            val scale = (available / widest).coerceIn(0f, 1f)
+            (style.fontSize.toPx() * scale).toSp()
+        }
+        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+            topLevelDestinations.forEachIndexed { index, destination ->
+                NavigationBarItem(
+                    selected = currentDestination == destination,
+                    onClick = { onDestinationSelected(destination) },
+                    icon = {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = null,
+                        )
+                    },
+                    label = {
+                        Text(
+                            text = labels[index],
+                            maxLines = 1,
+                            style = style.copy(fontSize = labelSize),
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                )
+            }
         }
     }
 }
