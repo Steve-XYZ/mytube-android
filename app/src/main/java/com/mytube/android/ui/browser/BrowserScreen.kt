@@ -36,6 +36,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -90,21 +91,6 @@ import com.mytube.android.R
 import com.mytube.android.ui.theme.BrandCoral
 import com.mytube.android.ui.theme.BrandPink
 
-private data class StartingPoint(
-    val name: String,
-    val capabilities: String,
-    val url: String,
-)
-
-private val startingPoints = listOf(
-    StartingPoint("YouTube", "Videos · Shorts", "https://www.youtube.com"),
-    StartingPoint("Instagram", "Reels · Posts", "https://www.instagram.com"),
-    StartingPoint("TikTok", "Videos", "https://www.tiktok.com"),
-    StartingPoint("X", "Video posts", "https://x.com"),
-    StartingPoint("Vimeo", "Videos", "https://vimeo.com"),
-    StartingPoint("Facebook", "Videos · Reels", "https://www.facebook.com"),
-)
-
 @Composable
 fun BrowserRoute(
     viewModel: BrowserViewModel,
@@ -115,6 +101,7 @@ fun BrowserRoute(
     onMessage: (String) -> Unit,
     onDownloadRequested: (String) -> Unit,
     onImageDownloadRequested: (DetectedPageImage, String) -> Unit,
+    onLinkCopied: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTab = uiState.activeTab
@@ -123,6 +110,7 @@ fun BrowserRoute(
         session.blockThirdPartyCookies = blockThirdPartyCookies
         session.callbacks = BrowserSessionCallbacks(
             onPageStarted = viewModel::onPageStarted,
+            onPageCommitted = viewModel::onPageCommitted,
             onPageStateChanged = viewModel::onPageStateChanged,
             onPageFinished = { tabId, url, title ->
                 viewModel.onPageFinished(
@@ -146,9 +134,10 @@ fun BrowserRoute(
     LaunchedEffect(
         uiState.activeTabId,
         uiState.tabs.map(BrowserTab::id),
+        uiState.showHome,
     ) {
         session.removeMissingTabs(uiState.tabs.mapTo(mutableSetOf(), BrowserTab::id))
-        session.activate(uiState.activeTabId)
+        if (uiState.showHome) session.pauseAll() else session.activate(uiState.activeTabId)
     }
 
     LaunchedEffect(activeTab.id, activeTab.url) {
@@ -174,7 +163,17 @@ fun BrowserRoute(
                 onMessage("Enter a valid address or search.")
             }
         },
-        onOpenStartingPoint = { viewModel.requestNavigation(it) },
+        onOpenStartingPoint = { viewModel.openHomeLink(it) },
+        onHome = viewModel::showHome,
+        onCopy = {
+            if (session.copyCurrentLink(activeTab)) onLinkCopied()
+            else onMessage("The page changed. Try copying again.")
+        },
+        onSubmitAddress = { value ->
+            viewModel.requestNavigation(value).also { valid ->
+                if (!valid) onMessage("Enter a valid address or search.")
+            }
+        },
         onAddTab = viewModel::addTab,
         onSelectTab = viewModel::selectTab,
         onCloseTab = { tabId ->
@@ -234,76 +233,100 @@ fun BrowserScreen(
     onScanPageImages: () -> Unit,
     onDismissImageGallery: () -> Unit,
     onDownloadPageImage: (DetectedPageImage) -> Unit,
+    onHome: () -> Unit = {},
+    onCopy: () -> Unit = {},
+    onSubmitAddress: (String) -> Boolean = { false },
 ) {
     val activeTab = uiState.activeTab
     val isBookmarked = activeTab.url in uiState.bookmarkedUrls
     val focus = LocalFocusManager.current
-    BackHandler(enabled = activeTab.canGoBack, onBack = onBack)
+    val destination = remember(activeTab.homeLink, activeTab.committedOrigin, activeTab.url,
+        activeTab.rendererGone, activeTab.errorMessage) { activeTab.destination() }
+    val home = uiState.showHome || activeTab.url == null
+    val fromHome = activeTab.homeLink != null
+    val navigateBack: () -> Unit = when {
+        uiState.showHome -> ({ onSelectTab(activeTab.id) })
+        activeTab.canGoBack -> onBack
+        else -> onHome
+    }
+    BackHandler(enabled = !home && (activeTab.canGoBack || fromHome), onBack = navigateBack)
     LaunchedEffect(activeTab.id) { focus.clearFocus() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (activeTab.url != null) {
-            BrowserToolbar(
-                address = uiState.address,
-                activeTab = activeTab,
-                onAddressChanged = onAddressChanged,
-                onGo = onGo,
-                onBack = onBack,
-                onForward = onForward,
-                onReload = onReload,
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TabStrip(
-                tabs = uiState.tabs,
-                activeTabId = uiState.activeTabId,
-                onSelectTab = onSelectTab,
-                onCloseTab = onCloseTab,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                enabled = uiState.tabs.size < BrowserViewModel.MaxTabs,
-                onClick = onAddTab,
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = "New tab")
-            }
-            if (activeTab.url != null) {
-                IconButton(onClick = onToggleBookmark) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                        tint = if (isBookmarked) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
-                if (imageGalleryEnabled) {
-                    IconButton(onClick = onScanPageImages) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_images),
-                            contentDescription = "Scan page images",
-                        )
-                    }
-                }
-                if (activeTab.detectedMedia != null) {
-                    FilledIconButton(onClick = onDownloadDetectedMedia) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_download),
-                            contentDescription = "Download detected media",
-                        )
-                    }
+        if (!home && destination != null) {
+            key(activeTab.id, activeTab.committedOrigin) {
+                DestinationToolbar(
+                    point = destination,
+                    tab = activeTab,
+                    bookmarked = isBookmarked,
+                    onHome = onHome,
+                    onBack = onBack,
+                    onForward = onForward,
+                    onReload = onReload,
+                    onSubmit = onSubmitAddress,
+                    onCopy = onCopy,
+                    onDownload = onDownloadDetectedMedia,
+                    onBookmark = onToggleBookmark,
+                    onScan = onScanPageImages.takeIf { imageGalleryEnabled },
+                ) {
+                    TabRow(uiState, onSelectTab, onCloseTab, onAddTab)
                 }
             }
+        } else {
+            if (!home) {
+                val origin = remember(activeTab.url) { pageOrigin(activeTab.url) }
+                if (origin != null) {
+                    OriginText(origin, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+                        .padding(start = 16.dp, end = 12.dp, top = 4.dp))
+                }
+                BrowserToolbar(
+                    address = uiState.address,
+                    activeTab = activeTab,
+                    onAddressChanged = onAddressChanged,
+                    onGo = onGo,
+                    onBack = navigateBack,
+                    onForward = onForward,
+                    onReload = onReload,
+                )
+            }
+            TabRow(uiState, onSelectTab, onCloseTab, onAddTab) {
+                if (uiState.showHome) {
+                    IconButton(onClick = navigateBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Return to page")
+                    }
+                }
+                if (!home) {
+                    IconButton(onClick = onToggleBookmark) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
+                            tint = if (isBookmarked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    if (imageGalleryEnabled) {
+                        IconButton(onClick = onScanPageImages) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_images),
+                                contentDescription = "Scan page images",
+                            )
+                        }
+                    }
+                    if (activeTab.detectedMedia != null) {
+                        FilledIconButton(onClick = onDownloadDetectedMedia) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_download),
+                                contentDescription = "Download detected media",
+                            )
+                        }
+                    }
+                }
+            }
         }
-        if (activeTab.isLoading) {
+        if (!home && activeTab.isLoading) {
             LinearProgressIndicator(
                 progress = { activeTab.progress / 100f },
                 modifier = Modifier
@@ -317,7 +340,7 @@ fun BrowserScreen(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            if (activeTab.url == null) {
+            if (home) {
                 NewTabPage(
                     address = uiState.address,
                     onAddressChanged = onAddressChanged,
@@ -336,7 +359,7 @@ fun BrowserScreen(
                 }
             }
 
-            activeTab.errorMessage?.let { message ->
+            if (!home) activeTab.errorMessage?.let { message ->
                 PageErrorCard(
                     message = message,
                     onRetry = onReload,
@@ -358,6 +381,38 @@ fun BrowserScreen(
 }
 
 @Composable
+private fun TabRow(
+    uiState: BrowserUiState,
+    onSelectTab: (Long) -> Unit,
+    onCloseTab: (Long) -> Unit,
+    onAddTab: () -> Unit,
+    actions: @Composable () -> Unit = {},
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surface)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TabStrip(
+            tabs = uiState.tabs,
+            activeTabId = uiState.activeTabId,
+            onSelectTab = onSelectTab,
+            onCloseTab = onCloseTab,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(
+            enabled = uiState.tabs.size < BrowserViewModel.MaxTabs,
+            onClick = onAddTab,
+        ) {
+            Icon(Icons.Filled.Add, contentDescription = "New tab")
+        }
+        actions()
+    }
+}
+
+@Composable
 private fun BrowserToolbar(
     address: String,
     activeTab: BrowserTab,
@@ -374,8 +429,9 @@ private fun BrowserToolbar(
             .padding(start = 4.dp, end = 8.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(enabled = activeTab.canGoBack, onClick = onBack) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        IconButton(enabled = activeTab.canGoBack || activeTab.homeLink != null, onClick = onBack) {
+            if (!activeTab.canGoBack && activeTab.homeLink != null) Icon(Icons.Default.Home, "Home")
+            else Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
         }
         IconButton(enabled = activeTab.canGoForward, onClick = onForward) {
             Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
@@ -572,7 +628,7 @@ private fun TabStrip(
     val scroll = rememberScrollState()
     val activeIndex = tabs.indexOfFirst { it.id == activeTabId }
     BoxWithConstraints(modifier = modifier) {
-        val tabWidth = minOf(maxWidth, 160.dp)
+        val tabWidth = if (tabs.size == 1 && tabs.first().url != null) maxWidth else minOf(maxWidth, 160.dp)
         val gap = 6.dp
         val stride = with(LocalDensity.current) { tabWidth.roundToPx() + gap.roundToPx() }
         // Page actions can narrow the strip without changing the selected tab.
@@ -585,6 +641,11 @@ private fun TabStrip(
         ) {
             tabs.forEach { tab ->
                 val active = tab.id == activeTabId
+                val label = remember(tab.title, tab.url, tab.committedOrigin, tab.homeLink) {
+                    if (tab.title.startsWith("https://") || tab.title == "New tab") {
+                        tab.destination()?.name ?: pageOrigin(tab.url)?.removePrefix("https://") ?: tab.title
+                    } else tab.title
+                }
                 Card(
                     modifier = Modifier
                         .width(tabWidth)
@@ -606,7 +667,7 @@ private fun TabStrip(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = tab.title,
+                            text = label,
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -617,7 +678,7 @@ private fun TabStrip(
                         ) {
                             Icon(
                                 Icons.Filled.Close,
-                                contentDescription = "Close ${tab.title}",
+                                contentDescription = "Close $label",
                                 modifier = Modifier.size(18.dp),
                             )
                         }
@@ -782,27 +843,43 @@ private fun PageErrorCard(
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
     ) {
-        Column(
-            modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = "Unable to open this page",
-                modifier = Modifier.semantics {
-                    heading()
-                    liveRegion = LiveRegionMode.Polite
-                },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = message,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.height(16.dp))
-            Button(onClick = onRetry) {
-                Text("Try again")
+        BoxWithConstraints {
+            val horizontal = maxHeight < 200.dp && maxWidth >= 450.dp
+            val details: @Composable (Modifier) -> Unit = { layout ->
+                Column(layout, horizontalAlignment = if (horizontal) Alignment.Start else Alignment.CenterHorizontally) {
+                    Text(
+                        text = "Unable to open this page",
+                        modifier = Modifier.semantics {
+                            heading()
+                            liveRegion = LiveRegionMode.Polite
+                        },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = message,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (horizontal) {
+                Row(
+                    Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    details(Modifier.weight(1f).padding(end = 12.dp))
+                    Button(onClick = onRetry) { Text("Try again") }
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    details(Modifier)
+                    Spacer(Modifier.height(16.dp))
+                    Button(onClick = onRetry) { Text("Try again") }
+                }
             }
         }
     }

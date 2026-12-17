@@ -25,6 +25,8 @@ data class BrowserTab(
     val errorMessage: String? = null,
     val detectedMedia: DetectedMedia? = null,
     val rendererGone: Boolean = false,
+    val homeLink: String? = null,
+    val committedOrigin: String? = null,
 )
 
 enum class MediaDetectionSource {
@@ -51,6 +53,7 @@ data class BrowserUiState(
     val navigationRequest: NavigationRequest? = null,
     val bookmarkedUrls: Set<String> = emptySet(),
     val imageGallery: ImageGalleryUiState = ImageGalleryUiState(),
+    val showHome: Boolean = false,
 ) {
     val activeTab: BrowserTab
         get() = tabs.first { it.id == activeTabId }
@@ -88,11 +91,25 @@ class BrowserViewModel(
         mutableUiState.update { it.copy(address = address) }
     }
 
-    fun requestNavigation(value: String = mutableUiState.value.address): Boolean {
+    fun showHome() {
+        mutableUiState.update { it.copy(showHome = true, address = "", imageGallery = ImageGalleryUiState()) }
+    }
+
+    fun openHomeLink(url: String): Boolean =
+        startingPoints.any { it.url == url } && navigate(url, homeLink = url)
+
+    fun requestNavigation(value: String = mutableUiState.value.address): Boolean =
+        navigate(value, homeLink = null)
+
+    private fun navigate(value: String, homeLink: String?): Boolean {
         val url = BrowserAddress.normalize(value) ?: return false
         onRendererRecovered(mutableUiState.value.activeTabId)
         mutableUiState.update { state ->
             state.copy(
+                showHome = false,
+                tabs = state.tabs.map { tab ->
+                    if (tab.id == state.activeTabId) tab.copy(homeLink = homeLink, committedOrigin = null) else tab
+                },
                 address = url,
                 navigationRequest = NavigationRequest(
                     id = nextNavigationRequestId++,
@@ -122,6 +139,7 @@ class BrowserViewModel(
         mutableUiState.update {
             it.copy(
                 tabs = it.tabs + tab,
+                showHome = false,
                 activeTabId = tab.id,
                 address = "",
                 navigationRequest = null,
@@ -133,6 +151,7 @@ class BrowserViewModel(
         val tab = mutableUiState.value.tabs.firstOrNull { it.id == tabId } ?: return
         mutableUiState.update {
             it.copy(
+                showHome = false,
                 activeTabId = tabId,
                 address = tab.url.orEmpty(),
                 navigationRequest = null,
@@ -165,6 +184,7 @@ class BrowserViewModel(
         mutableUiState.update {
             it.copy(
                 tabs = remaining,
+                showHome = false,
                 activeTabId = activeId,
                 address = active.url.orEmpty(),
                 navigationRequest = null,
@@ -173,10 +193,19 @@ class BrowserViewModel(
         }
     }
 
+    fun onPageCommitted(tabId: Long, url: String) {
+        updateTab(tabId) { tab ->
+            if (tab.homeLink != null && tab.url == url && tab.errorMessage == null) {
+                tab.copy(committedOrigin = pageOrigin(url))
+            } else tab
+        }
+    }
+
     fun onPageStarted(tabId: Long, url: String) {
         updateTab(tabId) {
             it.copy(
                 url = url,
+                committedOrigin = it.committedOrigin?.takeIf { origin -> origin == pageOrigin(url) },
                 isLoading = true,
                 progress = 0,
                 errorMessage = null,
@@ -205,6 +234,7 @@ class BrowserViewModel(
             val urlChanged = url != null && url != tab.url
             tab.copy(
                 url = url ?: tab.url,
+                committedOrigin = tab.committedOrigin?.takeUnless { url == null || (urlChanged && it != pageOrigin(url)) },
                 title = title?.takeIf(String::isNotBlank) ?: tab.title,
                 progress = progress.coerceIn(0, 100),
                 isLoading = progress < 100,
@@ -234,6 +264,7 @@ class BrowserViewModel(
             val urlChanged = url != tab.url
             tab.copy(
                 url = url,
+                committedOrigin = tab.committedOrigin?.takeIf { it == pageOrigin(url) },
                 title = title?.takeIf(String::isNotBlank) ?: url,
                 isLoading = false,
                 progress = 100,
@@ -260,6 +291,7 @@ class BrowserViewModel(
         updateTab(tabId) {
             it.copy(
                 isLoading = false,
+                committedOrigin = null,
                 errorMessage = message,
             )
         }
@@ -269,6 +301,7 @@ class BrowserViewModel(
         updateTab(tabId) {
             it.copy(
                 isLoading = false,
+                committedOrigin = null,
                 rendererGone = true,
                 errorMessage = if (crashed) {
                     "This page crashed."
@@ -385,7 +418,7 @@ class BrowserViewModel(
 
     private fun updateAddressForActiveTab(tabId: Long, address: String) {
         mutableUiState.update { state ->
-            if (state.activeTabId == tabId) state.copy(address = address) else state
+            if (state.activeTabId == tabId && !state.showHome) state.copy(address = address) else state
         }
     }
 

@@ -183,6 +183,56 @@ class BrowserViewModelTest {
         )
     }
 
+    @Test
+    fun `only a visible matching commit can identify a quick link and stale callbacks fail closed`() = runTest {
+        val vm = createViewModel()
+        val entry = "https://www.youtube.com"
+        val url = "$entry/watch?v=demo"
+        val redirect = "$entry.example/watch"
+        assertTrue(!vm.openHomeLink(redirect))
+        assertTrue(vm.openHomeLink(entry))
+        vm.onPageStarted(1, url)
+        vm.onPageStateChanged(1, url, "YouTube", 100, false, false)
+        assertNull(vm.uiState.value.activeTab.destination())
+        vm.onPageCommitted(1, url)
+        assertEquals("YouTube", vm.uiState.value.activeTab.destination()?.name)
+        vm.onPageStateChanged(1, null, "YouTube", 30, false, false)
+        assertNull(vm.uiState.value.activeTab.destination())
+        vm.onPageCommitted(1, url)
+        vm.onPageStarted(1, redirect)
+        vm.onPageCommitted(1, url)
+        assertNull(vm.uiState.value.activeTab.destination())
+        vm.onPageCommitted(1, redirect)
+        assertNull(vm.uiState.value.activeTab.destination())
+        vm.onPageStarted(1, url)
+        vm.onPageError(1, "Invalid certificate")
+        vm.onPageCommitted(1, url)
+        assertNull(vm.uiState.value.activeTab.destination())
+    }
+
+    @Test
+    fun `Home preserves the tab and typed navigation opts out even on a recognized host`() = runTest {
+        val vm = createViewModel()
+        val url = "https://vimeo.com"
+        vm.openHomeLink(url)
+        vm.onPageStarted(1, url)
+        vm.onPageCommitted(1, url)
+        vm.showHome()
+        vm.updateAddress("partial input")
+        vm.onPageStateChanged(1, url, "Sample", 100, false, false)
+        assertEquals("partial input", vm.uiState.value.address)
+        vm.selectTab(1)
+        assertEquals("Vimeo", vm.uiState.value.activeTab.destination()?.name)
+        assertTrue(!vm.uiState.value.showHome)
+        vm.addTab()
+        assertNull(vm.uiState.value.activeTab.destination())
+        vm.selectTab(1)
+        vm.requestNavigation(url)
+        vm.onPageStarted(1, url)
+        vm.onPageCommitted(1, url)
+        assertNull(vm.uiState.value.activeTab.destination())
+    }
+
     private fun kotlinx.coroutines.test.TestScope.createViewModel(): BrowserViewModel {
         return createViewModel(FakeBrowserRepository())
     }
