@@ -9,7 +9,8 @@
     <string name="browser_address_hint">Search or type URL</string>
     <string name="browser_starting_points">Quick links</string>
     <string name="downloads_title">Downloads</string>
-    <string name="downloads_empty_body">Paste a link above or share one to MyTube from another app.</string>
+    <string name="downloads_empty_body">Paste a media link above or share one from another app.</string>
+    <string name="downloads_ready_body">Review the format, then tap Add download.</string>
     <string name="downloads_url_label">Media page URL</string>
     <string name="downloads_add">Add download</string>
     <string name="downloads_adding">Adding…</string>
@@ -46,4 +47,16 @@
     <string name="settings_detect_page_images">Show page image gallery</string>
     <string name="settings_detect_page_images_summary">Allow scanning the active page for meaningful images. Scanning only runs when you request it.</string>
     <string name="content_description_go">Open address</string>
+    <string name="suggest_copied_links">Suggest copied links</string>
+    <string name="suggest_copied_links_summary">Show a shortcut when Android detects a recent link. MyTube reads the text only when you tap Paste.</string>
+    <string name="paste_link">Paste link</string>
+    <string name="paste_copied_link">Paste copied link</string>
+    <string name="dismiss_suggestion">Dismiss</string>
+    <string name="pasted_link">Pasted link</string>
+    <string name="clear_link">Clear link</string>
+    <string name="paste_unavailable">Clipboard unavailable. Try Share.</string>
+    <string name="paste_changed">Link changed. Paste again to review.</string>
+    <string name="paste_sensitive">Sensitive content skipped. Use Share instead.</string>
+    <string name="paste_unsupported">Paste one media link.</string>
+    <string name="duplicate_download">Already queued in this format.</string>
 </resources>

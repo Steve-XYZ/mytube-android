@@ -27,6 +27,7 @@ class AppViewModelTest {
             viewModel.uiState.collect()
         }
 
+        viewModel.setSuggestCopiedLinks(false)
         viewModel.selectTheme(ThemeMode.Dark)
         viewModel.setBlockThirdPartyCookies(false)
         viewModel.setSaveBrowsingHistory(false)
@@ -34,6 +35,7 @@ class AppViewModelTest {
         viewModel.setDefaultDownloadFormat(DownloadFormatPreset.AudioMp3)
 
         assertEquals(ThemeMode.Dark, viewModel.uiState.value.themeMode)
+        assertFalse(viewModel.uiState.value.suggestCopiedLinks)
         assertFalse(viewModel.uiState.value.blockThirdPartyCookies)
         assertFalse(viewModel.uiState.value.saveBrowsingHistory)
         assertFalse(viewModel.uiState.value.detectPageImages)

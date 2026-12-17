@@ -139,7 +139,25 @@ class DownloadsScreenTest {
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
     }
 
-    private fun showCompactScreen(theme: ThemeMode = ThemeMode.Light, height: Int = 340) {
+    @Test
+    fun dismissThenPasteAndClearNeverSubmits() {
+        state.value = DownloadsUiState()
+        val suggest = mutableStateOf(true)
+        showCompactScreen(suggest = suggest)
+        composeRule.onNodeWithText("Paste copied link").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithText("Dismiss").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithText("Paste link").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithText("Pasted link").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear link").performClick()
+        composeRule.onNodeWithText("Paste link").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(0, submitted.size) }
+    }
+
+    private fun showCompactScreen(
+        theme: ThemeMode = ThemeMode.Light,
+        height: Int = 340,
+        suggest: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
+    ) {
         composeRule.setContent {
             val largeText = Density(LocalDensity.current.density, fontScale = 1.5f)
             CompositionLocalProvider(LocalDensity provides largeText) {
@@ -147,7 +165,7 @@ class DownloadsScreenTest {
                     Box(modifier = Modifier.size(width = 320.dp, height = height.dp)) {
                         DownloadsScreen(
                             uiState = state.value,
-                            onSourceUrlChanged = { state.value = state.value.copy(sourceUrl = it) },
+                            onSourceUrlChanged = { state.value = state.value.copy(sourceUrl = it, pasted = false) },
                             onFormatSelected = { state.value = state.value.copy(formatPreset = it) },
                             onEnqueue = { submitted.add(state.value.formatPreset) },
                             onPause = { paused.add(it) },
@@ -155,6 +173,8 @@ class DownloadsScreenTest {
                             onCancel = { cancelled.add(it) },
                             onDelete = {},
                             onOpen = {},
+                            onPaste = { state.value = state.value.copy(sourceUrl = sourceUrl, pasted = true) },
+                            onDismissSuggestion = if (suggest.value) ({ suggest.value = false }) else null,
                         )
                     }
                 }

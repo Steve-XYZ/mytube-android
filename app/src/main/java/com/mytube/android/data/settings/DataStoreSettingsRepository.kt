@@ -33,6 +33,7 @@ class DataStoreSettingsRepository(
         }
         .map { preferences ->
             AppSettings(
+                suggestCopiedLinks = preferences[SuggestCopiedLinksKey] ?: true,
                 themeMode = preferences[ThemeKey]
                     ?.let { stored -> ThemeMode.entries.firstOrNull { it.name == stored } }
                     ?: ThemeMode.System,
@@ -48,6 +49,10 @@ class DataStoreSettingsRepository(
                     ?: DownloadFormatPreset.Video720p,
             )
         }
+
+    override suspend fun setSuggestCopiedLinks(enabled: Boolean) {
+        dataStore.edit { it[SuggestCopiedLinksKey] = enabled }
+    }
 
     override suspend fun setThemeMode(themeMode: ThemeMode) {
         dataStore.edit { it[ThemeKey] = themeMode.name }
@@ -71,6 +76,7 @@ class DataStoreSettingsRepository(
     }
 
     private companion object {
+        val SuggestCopiedLinksKey = booleanPreferencesKey("suggest_copied_links")
         val ThemeKey = stringPreferencesKey("theme")
         val BlockThirdPartyCookiesKey = booleanPreferencesKey("block_third_party_cookies")
         val SaveBrowsingHistoryKey = booleanPreferencesKey("save_browsing_history")

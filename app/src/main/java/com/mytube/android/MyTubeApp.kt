@@ -1,11 +1,15 @@
 package com.mytube.android
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
@@ -20,14 +24,20 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavEntry
@@ -48,18 +59,23 @@ import com.mytube.android.navigation.DownloadsDestination
 import com.mytube.android.navigation.LibraryDestination
 import com.mytube.android.navigation.SettingsDestination
 import com.mytube.android.navigation.topLevelDestinations
+import com.mytube.android.share.LinkClipboard
+import com.mytube.android.share.LinkHint
+import com.mytube.android.share.PasteResult
 import com.mytube.android.share.SharedDownloadRequest
 import com.mytube.android.ui.AppUiState
 import com.mytube.android.ui.browser.BrowserRoute
 import com.mytube.android.ui.browser.BrowserSession
 import com.mytube.android.ui.browser.BrowserViewModel
 import com.mytube.android.ui.browser.FullscreenVideo
+import com.mytube.android.ui.downloads.CopiedLinkBar
 import com.mytube.android.ui.downloads.DownloadsRoute
 import com.mytube.android.ui.downloads.DownloadsViewModel
 import com.mytube.android.ui.library.LibraryScreen
 import com.mytube.android.ui.library.LibraryViewModel
 import com.mytube.android.ui.settings.SettingsScreen
 import com.mytube.android.ui.theme.ThemeMode
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -68,6 +84,7 @@ fun MyTubeApp(
     browserViewModel: BrowserViewModel,
     downloadsViewModel: DownloadsViewModel,
     libraryViewModel: LibraryViewModel,
+    onSuggestCopiedLinksChanged: (Boolean) -> Unit,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onBlockThirdPartyCookiesChanged: (Boolean) -> Unit,
     onSaveBrowsingHistoryChanged: (Boolean) -> Unit,
@@ -86,6 +103,65 @@ fun MyTubeApp(
         listOf<NavKey>(BrowserDestination).toMutableStateList()
     }
     val currentDestination = backStack.last() as AppDestination
+    val view = LocalView.current
+    val clipboard = remember(view, lifecycleOwner) {
+        LinkClipboard(context.getSystemService(ClipboardManager::class.java)) {
+            view.hasWindowFocus() && lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED
+        }
+    }
+    val focused = LocalWindowInfo.current.isWindowFocused
+    var handledThrough by rememberSaveable { mutableLongStateOf(0) }
+    var hint by remember { mutableStateOf<LinkHint?>(null) }
+    val checkClipboard = focused && appUiState.suggestCopiedLinks && sharedDownloadRequest == null
+    // A paused composition may miss an entire stop/start pair. Observe resume directly.
+    LifecycleResumeEffect(checkClipboard) {
+        hint = if (checkClipboard) {
+            clipboard.hint()?.takeIf { it.copiedAt > handledThrough }
+        } else null
+        onPauseOrDispose { hint = null }
+    }
+    LaunchedEffect(hint) {
+        val recent = hint ?: return@LaunchedEffect
+        delay((recent.copiedAt + LinkHint.FRESH_MS - System.currentTimeMillis()).coerceAtLeast(0))
+        hint = null
+    }
+    // Keep the ordinary navigation path independent of form and queue updates.
+    val pending = hint?.takeIf {
+        checkClipboard && it.copiedAt > handledThrough && fullscreenVideo == null
+    }
+    val suggestion by rememberUpdatedState(
+        if (pending != null) {
+            val canPaste by downloadsViewModel.canPaste.collectAsStateWithLifecycle(
+                initialValue = downloadsViewModel.canPasteNow,
+            )
+            pending.takeIf { canPaste }
+        } else null,
+    )
+    var pasteError by remember { mutableStateOf<Int?>(null) }
+    val dismiss: () -> Unit = {
+        handledThrough = maxOf(handledThrough, suggestion?.copiedAt ?: 0L)
+        hint = null
+    }
+    val paste: () -> Unit = paste@{
+        if (!downloadsViewModel.canPasteNow) return@paste
+        val result = clipboard.paste(suggestion)
+        handledThrough = System.currentTimeMillis()
+        hint = null
+        pasteError = when (result) {
+            is PasteResult.Link -> {
+                downloadsViewModel.preparePaste(result.url)
+                null
+            }
+            PasteResult.Sensitive -> R.string.paste_sensitive
+            PasteResult.Unsupported -> R.string.paste_unsupported
+            PasteResult.Unavailable -> R.string.paste_unavailable
+            PasteResult.Changed -> R.string.paste_changed
+        }
+        snackbarHostState.currentSnackbarData?.dismiss()
+        backStack.navigateTo(DownloadsDestination)
+    }
+    // Navigation 3 may retain a destination entry while the settings or hint changes.
+    val currentSettings by rememberUpdatedState(appUiState)
     val latestDestination by rememberUpdatedState(currentDestination)
     val openDownload: (DownloadTask) -> Unit = { task ->
         val uri = task.outputUri?.let(Uri::parse)
@@ -123,12 +199,15 @@ fun MyTubeApp(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(currentDestination) {
+        if (currentDestination != DownloadsDestination) pasteError = null
         if (currentDestination != BrowserDestination) {
             browserSession.pauseAll()
         }
     }
     LaunchedEffect(sharedDownloadRequest?.id) {
         val request = sharedDownloadRequest ?: return@LaunchedEffect
+        handledThrough = System.currentTimeMillis()
+        pasteError = null
         if (request.url != null) {
             downloadsViewModel.updateSourceUrl(request.url, request.id)
             backStack.navigateTo(DownloadsDestination)
@@ -144,10 +223,20 @@ fun MyTubeApp(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
-                MyTubeNavigationBar(
-                    currentDestination = currentDestination,
-                    onDestinationSelected = backStack::navigateTo,
-                )
+                Column {
+                    if (suggestion != null && currentDestination != SettingsDestination &&
+                        currentDestination != DownloadsDestination &&
+                        WindowInsets.ime.getBottom(LocalDensity.current) == 0
+                    ) {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            CopiedLinkBar(onPaste = paste, onDismiss = dismiss)
+                        }
+                    }
+                    MyTubeNavigationBar(
+                        currentDestination = currentDestination,
+                        onDestinationSelected = backStack::navigateTo,
+                    )
+                }
             },
         ) { contentPadding ->
             Box(
@@ -189,6 +278,10 @@ fun MyTubeApp(
                             DownloadsDestination -> NavEntry(key) {
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
+                                    onPaste = paste,
+                                    onDismissSuggestion = dismiss.takeIf { suggestion != null },
+                                    pasteError = pasteError,
+                                    onClearError = { pasteError = null },
                                     onOpen = openDownload,
                                     onMessage = { message ->
                                         coroutineScope.launch {
@@ -211,13 +304,15 @@ fun MyTubeApp(
 
                             SettingsDestination -> NavEntry(key) {
                                 SettingsScreen(
-                                    themeMode = appUiState.themeMode,
+                                    suggestCopiedLinks = currentSettings.suggestCopiedLinks,
+                                    onSuggestCopiedLinksChanged = onSuggestCopiedLinksChanged,
+                                    themeMode = currentSettings.themeMode,
                                     blockThirdPartyCookies =
-                                        appUiState.blockThirdPartyCookies,
+                                        currentSettings.blockThirdPartyCookies,
                                     saveBrowsingHistory =
-                                        appUiState.saveBrowsingHistory,
-                                    detectPageImages = appUiState.detectPageImages,
-                                    defaultDownloadFormat = appUiState.defaultDownloadFormat,
+                                        currentSettings.saveBrowsingHistory,
+                                    detectPageImages = currentSettings.detectPageImages,
+                                    defaultDownloadFormat = currentSettings.defaultDownloadFormat,
                                     onThemeModeSelected = onThemeModeSelected,
                                     onBlockThirdPartyCookiesChanged =
                                         onBlockThirdPartyCookiesChanged,

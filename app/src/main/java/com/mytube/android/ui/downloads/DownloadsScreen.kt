@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -34,12 +35,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
@@ -51,11 +54,13 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -68,8 +73,40 @@ import com.mytube.android.ui.components.EmptyStateCard
 import com.mytube.android.ui.components.ItemActions
 
 @Composable
+internal fun CopiedLinkBar(onPaste: () -> Unit, onDismiss: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Button(
+            onClick = onPaste,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+        ) {
+            Text(
+                stringResource(R.string.paste_copied_link),
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+        }
+        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(stringResource(R.string.dismiss_suggestion))
+        }
+    }
+}
+
+@Composable
 fun DownloadsRoute(
     viewModel: DownloadsViewModel,
+    onPaste: () -> Unit,
+    onDismissSuggestion: (() -> Unit)?,
+    pasteError: Int?,
+    onClearError: () -> Unit,
     onOpen: (DownloadTask) -> Unit,
     onMessage: (String) -> Unit,
 ) {
@@ -104,7 +141,13 @@ fun DownloadsRoute(
 
     DownloadsScreen(
         uiState = uiState,
-        onSourceUrlChanged = viewModel::updateSourceUrl,
+        onPaste = onPaste,
+        onDismissSuggestion = onDismissSuggestion,
+        pasteError = pasteError,
+        onSourceUrlChanged = {
+            onClearError()
+            viewModel.updateSourceUrl(it)
+        },
         onFormatSelected = viewModel::selectFormat,
         onEnqueue = {
             val requiredPermissions = buildList {
@@ -151,6 +194,9 @@ fun DownloadsScreen(
     onCancel: (String) -> Unit,
     onDelete: (String) -> Unit,
     onOpen: (DownloadTask) -> Unit,
+    onPaste: () -> Unit = {},
+    onDismissSuggestion: (() -> Unit)? = null,
+    pasteError: Int? = null,
 ) {
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
@@ -160,8 +206,8 @@ fun DownloadsScreen(
     val sharedRequestId = uiState.sharedRequestId
 
     // A second share can contain the same URL while the user is deep in the queue.
-    LaunchedEffect(sharedRequestId) {
-        if (sharedRequestId != null) {
+    LaunchedEffect(sharedRequestId, uiState.pasted) {
+        if (sharedRequestId != null || uiState.pasted) {
             listState.scrollToItem(0)
             keyboard?.hide()
             // Clearing focus in keyboard mode can refocus the first field immediately.
@@ -169,19 +215,37 @@ fun DownloadsScreen(
         }
     }
 
+    val title = stringResource(R.string.downloads_title)
+    val error = pasteError?.takeIf { uiState.sourceUrl.isEmpty() && onDismissSuggestion == null }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().semantics { paneTitle = title },
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Text(
-                text = stringResource(R.string.downloads_title),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
+            if (onDismissSuggestion != null && uiState.sourceUrl.isEmpty() && !uiState.isSubmitting) {
+                CopiedLinkBar(onPaste, onDismissSuggestion)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = title,
+                        modifier = Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (!uiState.isSubmitting && (uiState.sourceUrl.isEmpty() || uiState.pasted)) {
+                        TextButton(
+                            onClick = {
+                                if (uiState.pasted) onSourceUrlChanged("") else onPaste()
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(if (uiState.pasted) R.string.clear_link else R.string.paste_link))
+                        }
+                    }
+                }
+            }
         }
         item {
             OutlinedTextField(
@@ -191,12 +255,17 @@ fun DownloadsScreen(
                 label = {
                     Text(
                         stringResource(
-                            if (sharedRequestId == null) R.string.downloads_url_label else R.string.downloads_shared_link,
+                            when {
+                                uiState.pasted -> R.string.pasted_link
+                                sharedRequestId != null -> R.string.downloads_shared_link
+                                else -> R.string.downloads_url_label
+                            },
                         ),
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 },
                 placeholder = { Text("https://…") },
+                isError = error != null,
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Uri,
@@ -208,34 +277,60 @@ fun DownloadsScreen(
                 modifier = Modifier.fillMaxWidth().onFocusChanged { editingUrl = it.isFocused },
             )
         }
+        if (error != null) {
+            item {
+                Text(
+                    stringResource(error),
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
         item {
             FormatPicker(uiState.formatPreset, onFormatSelected)
         }
-        item {
-            Button(
-                onClick = {
-                    focusManager.clearFocus()
-                    onEnqueue()
-                },
-                colors = ButtonDefaults.buttonColors(
-                    disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-                enabled = !uiState.isSubmitting && uiState.sourceUrl.isNotBlank(),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) {
-                Text(
-                    stringResource(
-                        if (uiState.isSubmitting) R.string.downloads_adding else R.string.downloads_add,
-                    ),
-                )
+        // Use the space of the disabled submit button for feedback, keeping queue actions in view.
+        if (error == null) {
+            item {
+                if (uiState.duplicate) {
+                    Text(
+                        text = stringResource(R.string.duplicate_download),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    Button(
+                        onClick = {
+                            focusManager.clearFocus()
+                            onEnqueue()
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
+                        enabled = !uiState.isSubmitting && uiState.sourceUrl.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            stringResource(
+                                if (uiState.isSubmitting) R.string.downloads_adding else R.string.downloads_add,
+                            ),
+                        )
+                    }
+                }
             }
         }
         if (uiState.downloads.isEmpty()) {
             item {
                 EmptyStateCard(
                     title = stringResource(R.string.downloads_empty_title),
-                    body = stringResource(R.string.downloads_empty_body),
+                    body = stringResource(
+                        if (uiState.sourceUrl.isBlank()) R.string.downloads_empty_body else R.string.downloads_ready_body,
+                    ),
                     icon = Icons.AutoMirrored.Filled.List,
                 )
             }
