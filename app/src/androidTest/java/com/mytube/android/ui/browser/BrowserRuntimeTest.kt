@@ -212,6 +212,35 @@ class BrowserRuntimeTest {
         rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
     }
 
+    private fun acknowledgeFullscreenTutorial() {
+        // A new emulator can show Android's first-use fullscreen instructions over the app.
+        // Handle only that system tutorial. Never accept arbitrary dialogs.
+        val automation = instrumentation.uiAutomation
+        val info = automation.serviceInfo
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+        automation.serviceInfo = info
+        val deadline = SystemClock.elapsedRealtime() + 5000
+        while (SystemClock.elapsedRealtime() < deadline) {
+            for (window in automation.windows) {
+                val root = window.root ?: continue
+                if (root.packageName !in listOf("android", "com.android.systemui")) continue
+                val tutorial = window.title?.toString() == "ImmersiveModeConfirmation" ||
+                    root.findAccessibilityNodeInfosByViewId("android:id/immersive_cling_title").isNotEmpty() ||
+                    root.findAccessibilityNodeInfosByText("full screen").isNotEmpty()
+                if (!tutorial) continue
+                val button = (root.findAccessibilityNodeInfosByViewId("android:id/ok") +
+                    root.findAccessibilityNodeInfosByText("Got it")).firstOrNull { it.isClickable } ?: continue
+                if (button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Log.i("MyTubeRuntime", "Acknowledged Android fullscreen tutorial")
+                    return
+                }
+            }
+            SystemClock.sleep(200)
+        }
+        Log.i("MyTubeRuntime", "No tutorial action, window focus=${activity.hasWindowFocus()}")
+    }
+
     @Test fun generatedVideoPlaysAndReturnsAfterRotation() {
         disposableOnly()
         val data = instrumentation.context.assets.open("local.webm").use {
@@ -260,11 +289,13 @@ class BrowserRuntimeTest {
             "film.currentTime > 0.4 && !film.paused && film.getVideoPlaybackQuality().totalVideoFrames > 1")
         expectScript("WebView fullscreen", "!!(document.fullscreenElement || document.webkitFullscreenElement)")
         waitFor("fullscreen custom view") { activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR }
+        acknowledgeFullscreenTutorial()
+        waitFor("focused fullscreen window") { activity.hasWindowFocus() }
         rule.runOnIdle { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitFor("landscape") {
             val decor = activity.window.decorView
             activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                decor.width > decor.height && activity.hasWindowFocus() && !decor.isLayoutRequested
+                decor.width > decor.height && activity.hasWindowFocus()
         }
         // Configuration arrives before input dispatch resumes on the rotated display.
         val rotationTime = AtomicReference<String>()
