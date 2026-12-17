@@ -112,10 +112,13 @@ fun MyTubeApp(
     val focused = LocalWindowInfo.current.isWindowFocused
     var handledThrough by rememberSaveable { mutableLongStateOf(0) }
     var hint by remember { mutableStateOf<LinkHint?>(null) }
-    val checkClipboard = focused && appUiState.suggestCopiedLinks && sharedDownloadRequest == null
+    // Respect opt-out immediately, even if the window resumes before DataStore finishes writing.
+    var suggestionsBlocked by rememberSaveable { mutableStateOf(false) }
+    val suggestionsEnabled by rememberUpdatedState(appUiState.suggestCopiedLinks && !suggestionsBlocked)
+    val checkClipboard = focused && suggestionsEnabled && sharedDownloadRequest == null
     // A paused composition may miss an entire stop/start pair. Observe resume directly.
     LifecycleResumeEffect(checkClipboard) {
-        hint = if (checkClipboard) {
+        hint = if (checkClipboard && !suggestionsBlocked) {
             clipboard.hint()?.takeIf { it.copiedAt > handledThrough }
         } else null
         onPauseOrDispose { hint = null }
@@ -304,8 +307,12 @@ fun MyTubeApp(
 
                             SettingsDestination -> NavEntry(key) {
                                 SettingsScreen(
-                                    suggestCopiedLinks = currentSettings.suggestCopiedLinks,
-                                    onSuggestCopiedLinksChanged = onSuggestCopiedLinksChanged,
+                                    suggestCopiedLinks = suggestionsEnabled,
+                                    onSuggestCopiedLinksChanged = { enabled ->
+                                        suggestionsBlocked = !enabled
+                                        if (!enabled) hint = null
+                                        onSuggestCopiedLinksChanged(enabled)
+                                    },
                                     themeMode = currentSettings.themeMode,
                                     blockThirdPartyCookies =
                                         currentSettings.blockThirdPartyCookies,
