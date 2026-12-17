@@ -56,7 +56,7 @@ import com.mytube.android.R
 
 @Composable
 internal fun DestinationToolbar(
-    point: StartingPoint,
+    point: StartingPoint?,
     tab: BrowserTab,
     bookmarked: Boolean,
     onHome: () -> Unit,
@@ -70,7 +70,7 @@ internal fun DestinationToolbar(
     onScan: (() -> Unit)?,
     tabs: @Composable () -> Unit,
 ) {
-    val origin = requireNotNull(tab.committedOrigin)
+    val origin = requireNotNull(tab.committedOrigin ?: tab.openingOrigin())
     val address = requireNotNull(tab.url)
     val focus = LocalFocusManager.current
     var editing by remember { mutableStateOf(false) }
@@ -117,7 +117,7 @@ internal fun DestinationToolbar(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            point.name,
+                            point?.name ?: "Opening…",
                             modifier = Modifier.weight(1f, fill = false),
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium,
@@ -130,7 +130,7 @@ internal fun DestinationToolbar(
                     OriginText(origin, Modifier.padding(bottom = if (separateOrigin) 6.dp else 0.dp))
                 }
                 Row(Modifier.align(Alignment.TopEnd).padding(top = topPadding)) {
-                    IconButton(onClick = onCopy) {
+                    IconButton(enabled = point != null, onClick = onCopy) {
                         Icon(painterResource(R.drawable.ic_copy_link), "Copy page link")
                     }
                     if (tab.detectedMedia != null) {

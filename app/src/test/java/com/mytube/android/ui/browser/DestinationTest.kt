@@ -23,6 +23,20 @@ class DestinationTest {
     }
 
     @Test
+    fun pendingHomeRequestHasAnOriginButNoSiteName() {
+        val tab = BrowserTab(1, url = "$youtube/", homeLink = youtube, isLoading = true)
+        assertEquals(youtube, tab.openingOrigin())
+        assertNull(tab.destination())
+        assertNull(tab.copy(homeLink = null).openingOrigin())
+        assertNull(tab.copy(url = "$youtube.example").openingOrigin())
+        assertNull(tab.copy(url = "$youtube/watch").openingOrigin())
+        assertNull(tab.copy(canGoBack = true).openingOrigin())
+        assertNull(tab.copy(errorMessage = "Invalid certificate").openingOrigin())
+        assertNull(tab.copy(isLoading = false).openingOrigin())
+        assertNull(tab.copy(committedOrigin = youtube).openingOrigin())
+    }
+
+    @Test
     fun unrelatedOriginsCannotBorrowTheHomeLabel() {
         for (url in listOf(
             "https://www.youtube.com.example/watch",

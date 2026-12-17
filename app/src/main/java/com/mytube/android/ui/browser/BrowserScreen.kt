@@ -242,6 +242,7 @@ fun BrowserScreen(
     val focus = LocalFocusManager.current
     val destination = remember(activeTab.homeLink, activeTab.committedOrigin, activeTab.url,
         activeTab.rendererGone, activeTab.errorMessage) { activeTab.destination() }
+    val toolbarOrigin = if (destination != null) activeTab.committedOrigin else activeTab.openingOrigin()
     val home = uiState.showHome || activeTab.url == null
     val fromHome = activeTab.homeLink != null
     val navigateBack: () -> Unit = when {
@@ -253,8 +254,8 @@ fun BrowserScreen(
     LaunchedEffect(activeTab.id) { focus.clearFocus() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        if (!home && destination != null) {
-            key(activeTab.id, activeTab.committedOrigin) {
+        if (!home && toolbarOrigin != null) {
+            key(activeTab.id, toolbarOrigin) {
                 DestinationToolbar(
                     point = destination,
                     tab = activeTab,
