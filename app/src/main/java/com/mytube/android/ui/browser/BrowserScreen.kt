@@ -244,6 +244,7 @@ fun BrowserScreen(
         activeTab.rendererGone, activeTab.errorMessage) { activeTab.destination() }
     val toolbarOrigin = if (destination != null) activeTab.committedOrigin else activeTab.openingOrigin()
     val home = uiState.showHome || activeTab.url == null
+    val draft = remember(activeTab.id, home) { AddressDraft() }
     val fromHome = activeTab.homeLink != null
     val navigateBack: () -> Unit = when {
         uiState.showHome -> ({ onSelectTab(activeTab.id) })
@@ -255,9 +256,10 @@ fun BrowserScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (!home && toolbarOrigin != null) {
-            key(activeTab.id, toolbarOrigin) {
+            key(activeTab.id) {
                 DestinationToolbar(
                     point = destination,
+                    draft = draft,
                     tab = activeTab,
                     bookmarked = isBookmarked,
                     onHome = onHome,
@@ -281,6 +283,8 @@ fun BrowserScreen(
                         .padding(start = 16.dp, end = 12.dp, top = 4.dp))
                 }
                 BrowserToolbar(
+                    draft = draft,
+                    onSubmit = onSubmitAddress,
                     address = uiState.address,
                     activeTab = activeTab,
                     onAddressChanged = onAddressChanged,
@@ -415,6 +419,8 @@ private fun TabRow(
 
 @Composable
 private fun BrowserToolbar(
+    draft: AddressDraft,
+    onSubmit: (String) -> Boolean,
     address: String,
     activeTab: BrowserTab,
     onAddressChanged: (String) -> Unit,
@@ -430,26 +436,45 @@ private fun BrowserToolbar(
             .padding(start = 4.dp, end = 8.dp, top = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(enabled = activeTab.canGoBack || activeTab.homeLink != null, onClick = onBack) {
-            if (!activeTab.canGoBack && activeTab.homeLink != null) Icon(Icons.Default.Home, "Home")
-            else Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        // Keep the editable value separate from the live origin pinned above this row.
+        // A redirect can change toolbar type while the user is typing.
+        if (draft.value != null) {
+            val focus = LocalFocusManager.current
+            fun cancel() {
+                focus.clearFocus()
+                draft.value = null
+            }
+            BackHandler { cancel() }
+            IconButton(onClick = { cancel() }) {
+                Icon(Icons.Default.Close, "Cancel editing")
+            }
+            DestinationEditor(draft, Modifier.weight(1f)) { if (onSubmit(it)) cancel() }
+            ReloadAction(activeTab, onReload)
+        } else {
+            IconButton(enabled = activeTab.canGoBack || activeTab.homeLink != null, onClick = onBack) {
+                if (!activeTab.canGoBack && activeTab.homeLink != null) Icon(Icons.Default.Home, "Home")
+                else Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
+            IconButton(enabled = activeTab.canGoForward, onClick = onForward) {
+                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+            }
+            AddressField(
+                address = address,
+                onAddressChanged = onAddressChanged,
+                onGo = onGo,
+                modifier = Modifier.weight(1f),
+                trailingIcon = { ReloadAction(activeTab, onReload) },
+            )
         }
-        IconButton(enabled = activeTab.canGoForward, onClick = onForward) {
-            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
-        }
-        AddressField(
-            address = address,
-            onAddressChanged = onAddressChanged,
-            onGo = onGo,
-            modifier = Modifier.weight(1f),
-            trailingIcon = {
-                IconButton(onClick = onReload) {
-                    Icon(
-                        imageVector = if (activeTab.isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
-                        contentDescription = if (activeTab.isLoading) "Stop" else "Reload",
-                    )
-                }
-            },
+    }
+}
+
+@Composable
+private fun ReloadAction(tab: BrowserTab, onReload: () -> Unit) {
+    IconButton(onClick = onReload) {
+        Icon(
+            imageVector = if (tab.isLoading) Icons.Filled.Close else Icons.Filled.Refresh,
+            contentDescription = if (tab.isLoading) "Stop" else "Reload",
         )
     }
 }

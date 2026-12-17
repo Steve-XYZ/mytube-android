@@ -225,7 +225,7 @@ class BrowserSession(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                if (webViews[tabId] !== view) return
+                if (webViews[tabId] !== view || (view.url != null && view.url != url)) return
                 currentPageUrls[tabId] = url
                 callbacks.onPageStarted(tabId, url)
             }
@@ -248,7 +248,7 @@ class BrowserSession(
                 url: String,
                 isReload: Boolean,
             ) {
-                if (webViews[tabId] !== view) return
+                if (webViews[tabId] !== view || (view.url != null && view.url != url)) return
                 currentPageUrls[tabId] = url
                 publishState(tabId, view, view.progress)
             }

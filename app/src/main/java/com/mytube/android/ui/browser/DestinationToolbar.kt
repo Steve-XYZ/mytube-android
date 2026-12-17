@@ -54,6 +54,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytube.android.R
 
+// This belongs to the active tab, never to a site. It cannot supply the origin or Copy target.
+internal class AddressDraft {
+    var value by mutableStateOf<TextFieldValue?>(null)
+
+    fun begin(address: String) {
+        if (value == null) value = TextFieldValue(address, TextRange(0, address.length))
+    }
+}
+
 @Composable
 internal fun DestinationToolbar(
     point: StartingPoint?,
@@ -68,16 +77,17 @@ internal fun DestinationToolbar(
     onDownload: () -> Unit,
     onBookmark: () -> Unit,
     onScan: (() -> Unit)?,
+    draft: AddressDraft = remember { AddressDraft() },
     tabs: @Composable () -> Unit,
 ) {
     val origin = requireNotNull(tab.committedOrigin ?: tab.openingOrigin())
     val address = requireNotNull(tab.url)
     val focus = LocalFocusManager.current
-    var editing by remember { mutableStateOf(false) }
+    val editing = draft.value != null
     var expanded by remember { mutableStateOf(false) }
     fun collapse() {
         focus.clearFocus()
-        editing = false
+        draft.value = null
         expanded = false
     }
     BackHandler(enabled = editing || expanded) { collapse() }
@@ -105,7 +115,7 @@ internal fun DestinationToolbar(
                         .fillMaxWidth().heightIn(min = barHeight)
                         .clickable(role = Role.Button, onClickLabel = "Edit address") {
                             expanded = false
-                            editing = true
+                            draft.begin(address)
                         }
                         .semantics { contentDescription = "Edit address, $origin" },
                     verticalArrangement = Arrangement.Center,
@@ -147,7 +157,7 @@ internal fun DestinationToolbar(
                 }
             }
             if (editing) {
-                DestinationEditor(address) { if (onSubmit(it)) collapse() }
+                DestinationEditor(draft) { if (onSubmit(it)) collapse() }
             }
             if (expanded) {
                 tabs()
@@ -184,15 +194,17 @@ internal fun OriginText(origin: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DestinationEditor(address: String, onSubmit: (String) -> Unit) {
-    // Keep drafts local to the editor. Title and progress events must not overwrite an edit.
-    var value by remember { mutableStateOf(TextFieldValue(address, TextRange(0, address.length))) }
+internal fun DestinationEditor(
+    draft: AddressDraft,
+    modifier: Modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+    onSubmit: (String) -> Unit,
+) {
+    val value = draft.value ?: return
     val requester = remember { FocusRequester() }
     OutlinedTextField(
         value = value,
-        onValueChange = { value = it },
-        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
-            .focusRequester(requester).semantics { contentDescription = "Search or type URL" },
+        onValueChange = { draft.value = it },
+        modifier = modifier.focusRequester(requester).semantics { contentDescription = "Search or type URL" },
         shape = MaterialTheme.shapes.large,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
