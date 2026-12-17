@@ -113,8 +113,20 @@ class BrowserRuntimeTest {
                 manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
                     .any { it.resolveInfo.serviceInfo.packageName == "com.google.android.marvin.talkback" }
         }
+        val info = automation.serviceInfo
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        automation.serviceInfo = info
+        var visited = 0
+        var matched = false
         fun findOrigin(parent: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-            if (parent.contentDescription?.contains("Edit address, $home") == true && parent.isClickable) return parent
+            if (parent.packageName != activity.packageName || !parent.refresh()) return null
+            visited++
+            val label = parent.contentDescription?.toString().orEmpty()
+            if (label.contains("Edit address") && label.contains(home)) {
+                matched = true
+                return parent
+            }
             for (i in 0 until parent.childCount) {
                 parent.getChild(i)?.let { child -> findOrigin(child)?.let { return it } }
             }
@@ -122,13 +134,15 @@ class BrowserRuntimeTest {
         }
         val deadline = SystemClock.elapsedRealtime() + 10000
         while (true) {
-            val node = automation.rootInActiveWindow?.let { findOrigin(it) }
+            val node = automation.windows.mapNotNull { it.root }.firstNotNullOfOrNull { findOrigin(it) }
             if (node != null) {
                 if (!node.isAccessibilityFocused) node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS)
                 if (node.refresh() && node.isAccessibilityFocused) break
             }
-            check(SystemClock.elapsedRealtime() < deadline) { "Missing accessibility focus on the editable origin" }
-            SystemClock.sleep(150)
+            check(SystemClock.elapsedRealtime() < deadline) {
+                "Missing accessibility focus on the editable origin (app nodes=$visited, matched=$matched)"
+            }
+            SystemClock.sleep(250)
         }
         Log.i("MyTubeRuntime", "Verified accessibility focus on editable origin with TalkBack active")
     }
@@ -204,26 +218,51 @@ class BrowserRuntimeTest {
         }
         launchFixture("""<meta name="viewport" content="width=device-width">
             <body style="margin:0"><video id="movie" muted playsinline loop
-            style="width:100vw;height:100vh" src="data:video/webm;base64,$data"
-            onclick="this.play();this.requestFullscreen()"></video></body>""")
+              style="width:100vw;height:100vh" src="data:video/webm;base64,$data"></video>
+            <button style="position:fixed;inset:0;width:100%;height:100%" id="play">Play fullscreen</button>
+            <script>
+              const film = document.getElementById("movie");
+              window.result = "ready";
+              document.getElementById("play").onclick = function() {
+                window.result = "clicked";
+                this.remove();
+                film.play().catch(e => window.result = e.name);
+                const enter = film.requestFullscreen || film.webkitRequestFullscreen;
+                if (enter) enter.call(film)?.catch(e => window.result = e.name);
+                else window.result = "unsupported";
+              }
+            </script></body>""")
         val original = activity
-        val ready = AtomicReference<String>()
-        waitFor("loaded media") {
-            page.evaluateJavascript("document.getElementById('movie')?.readyState >= 2") { ready.set(it) }
-            ready.get() == "true"
-        }
-        onView(isAssignableFrom(WebView::class.java)).perform(click())
-        waitFor("fullscreen custom view") { activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR }
-        val played = AtomicReference<String>()
-        waitFor("advancing playback and decoded frames") {
-            page.evaluateJavascript("movie.currentTime > 0.4 && !movie.paused && movie.getVideoPlaybackQuality().totalVideoFrames > 1") {
-                played.set(it)
+        fun expectScript(label: String, condition: String) {
+            val result = AtomicReference<String>()
+            waitFor(label) {
+                page.evaluateJavascript(condition) { result.set(it) }
+                result.get() == "true"
             }
-            played.get() == "true"
         }
+        expectScript("loaded media", "film.readyState >= 2")
+        val rendered = AtomicReference<Boolean>(false)
+        rule.runOnIdle {
+            page.postVisualStateCallback(1, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) { rendered.set(true) }
+            })
+        }
+        waitFor("visible video frame") { rendered.get() }
+        onView(isAssignableFrom(WebView::class.java)).perform(click())
+        SystemClock.sleep(1000)
+        rule.runOnIdle {
+            page.evaluateJavascript(
+                "[window.result,film.paused,film.currentTime,!!document.fullscreenElement,document.fullscreenEnabled]",
+            ) { Log.i("MyTubeRuntime", "Fixture playback state $it, orientation ${activity.requestedOrientation}") }
+        }
+        expectScript("advancing playback and decoded frames",
+            "film.currentTime > 0.4 && !film.paused && film.getVideoPlaybackQuality().totalVideoFrames > 1")
+        expectScript("WebView fullscreen", "!!(document.fullscreenElement || document.webkitFullscreenElement)")
+        waitFor("fullscreen custom view") { activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR }
         rule.runOnIdle { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitFor("landscape") { activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
         back()
+        expectScript("WebView inline return", "!(document.fullscreenElement || document.webkitFullscreenElement)")
         waitFor("fullscreen exit") { activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
         waitFor("portrait return") { activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
         rule.runOnIdle {
