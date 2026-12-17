@@ -28,3 +28,13 @@
 -keep class androidx.compose.ui.text.AnnotatedString { *; }
 -keep class androidx.compose.ui.input.pointer.util.VelocityTracker { *; }
 -keep class androidx.compose.ui.util.MathHelpersKt { *; }
+
+# The Android test APK constructs the provider and calls generated Compose entry points.
+-keep class androidx.lifecycle.ViewModelProvider** { *; }
+-keep class com.mytube.android.ui.browser.BrowserTab { *; }
+-keep class com.mytube.android.ui.browser.BrowserUiState { *; }
+-keep class com.mytube.android.ui.browser.BrowserViewModel { *; }
+-keep class com.mytube.android.ui.browser.StartingPoint { *; }
+-keep class com.mytube.android.ui.browser.DetectedMedia { *; }
+-keep class com.mytube.android.ui.browser.DestinationKt { *; }
+-keep class com.mytube.android.ui.browser.DestinationToolbarKt { *; }

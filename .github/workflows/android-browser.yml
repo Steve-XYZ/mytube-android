@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/android-browser.yml'
       - 'app/src/**/browser/**'
+      - 'app/proguard-debug.pro'
       - 'app/src/main/java/com/mytube/android/MyTubeApp.kt'
 
 permissions:
@@ -77,5 +78,13 @@ jobs:
           pkg=com.mytube.android
           suite="$pkg.ui.browser.BrowserRuntimeTest,$pkg.ui.browser.DestinationToolbarTest,$pkg.share.LinkClipboardAccessTest,$pkg.data.download.DownloadDatabaseTest"
           adb shell am instrument -w -e ephemeral true -e class "$suite" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
+          if adb shell pm path com.google.android.marvin.talkback | grep -q package; then
+            adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService
+            adb shell settings put secure accessibility_enabled 1
+            sleep 6
+            adb shell input keyevent BACK
+            adb shell am instrument -w -e ephemeral true -e talkback true -e class "$pkg.ui.browser.BrowserRuntimeTest#selectingTheCurrentAddressDoesNotCreateADraft" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/focus.txt"
+          fi
           adb logcat -d -s MyTubeRuntime:I AndroidRuntime:E
+          if [[ -f "$RUNNER_TEMP/focus.txt" ]]; then grep -F 'OK (1 test)' "$RUNNER_TEMP/focus.txt"; fi
           grep -Eq 'OK \([1-9][0-9]* tests\)' "$RUNNER_TEMP/tests.txt"

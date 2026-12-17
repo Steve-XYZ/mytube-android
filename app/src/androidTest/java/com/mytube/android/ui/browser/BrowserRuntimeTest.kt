@@ -1,5 +1,7 @@
 package com.mytube.android.ui.browser
 
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.ActivityInfo
@@ -12,6 +14,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -101,8 +105,39 @@ class BrowserRuntimeTest {
 
     private fun back() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
+    private fun verifyTalkBack(automation: UiAutomation) {
+        val manager = activity.getSystemService(AccessibilityManager::class.java)
+        waitFor("TalkBack service and touch exploration") {
+            manager.isTouchExplorationEnabled &&
+                manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                    .any { it.resolveInfo.serviceInfo.packageName == "com.google.android.marvin.talkback" }
+        }
+        fun findOrigin(parent: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+            if (parent.contentDescription?.contains("Edit address, $home") == true && parent.isClickable) return parent
+            for (i in 0 until parent.childCount) {
+                parent.getChild(i)?.let { child -> findOrigin(child)?.let { return it } }
+            }
+            return null
+        }
+        val node = requireNotNull(findOrigin(requireNotNull(automation.rootInActiveWindow)))
+        if (!node.isAccessibilityFocused) {
+            assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS))
+        }
+        assertTrue(node.refresh() && node.isAccessibilityFocused)
+        Log.i("MyTubeRuntime", "Verified accessibility focus on editable origin with TalkBack active")
+    }
+
     @Test fun selectingTheCurrentAddressDoesNotCreateADraft() {
+        disposableOnly()
+        val talkBack = InstrumentationRegistry.getArguments().getString("talkback") == "true"
+        val automation = if (talkBack) {
+            requireNotNull(instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES))
+        } else null
         launchFixture("<title>Fixture</title><p>Offline page</p>")
+        if (automation != null) {
+            verifyTalkBack(automation)
+            return
+        }
         rule.onNodeWithContentDescription("Edit address, $home").performClick()
         val field = rule.onNode(hasSetTextAction())
         field.assertIsFocused().assertTextContains("$home/")
