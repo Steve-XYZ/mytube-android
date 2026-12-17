@@ -1,5 +1,6 @@
 package com.mytube.android.ui.browser
 
+import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ClipData
@@ -260,10 +261,29 @@ class BrowserRuntimeTest {
         expectScript("WebView fullscreen", "!!(document.fullscreenElement || document.webkitFullscreenElement)")
         waitFor("fullscreen custom view") { activity.requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR }
         rule.runOnIdle { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
-        waitFor("landscape") { activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-        back()
-        expectScript("WebView inline return", "!(document.fullscreenElement || document.webkitFullscreenElement)")
+        waitFor("landscape") {
+            val decor = activity.window.decorView
+            activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                decor.width > decor.height && activity.hasWindowFocus() && !decor.isLayoutRequested
+        }
+        // Configuration arrives before input dispatch resumes on the rotated display.
+        val rotationTime = AtomicReference<String>()
+        rule.runOnIdle { page.evaluateJavascript("film.currentTime") { rotationTime.set(it) } }
+        waitFor("video clock after rotation") { rotationTime.get() != null }
+        expectScript("continued landscape playback", "film.currentTime > ${rotationTime.get()} + 1 || film.currentTime < ${rotationTime.get()}")
+        waitFor("landscape focus") { activity.hasWindowFocus() && !ime() }
+        assertTrue(instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+        SystemClock.sleep(1500)
+        rule.runOnIdle {
+            val window = activity.hasWindowFocus()
+            val orientation = activity.requestedOrientation
+            val homeVisible = vm.uiState.value.showHome
+            page.evaluateJavascript("[!!document.fullscreenElement,!!document.webkitFullscreenElement,film.currentTime]") {
+                Log.i("MyTubeRuntime", "After Back: focus=$window orientation=$orientation home=$homeVisible video=$it")
+            }
+        }
         waitFor("fullscreen exit") { activity.requestedOrientation != ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+        expectScript("WebView inline return", "!(document.fullscreenElement || document.webkitFullscreenElement)")
         waitFor("portrait return") { activity.resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT }
         rule.runOnIdle {
             assertSame(original, activity)
