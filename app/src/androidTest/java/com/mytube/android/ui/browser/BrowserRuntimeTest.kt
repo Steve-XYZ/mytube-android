@@ -508,7 +508,12 @@ class BrowserRuntimeTest {
         }
         rule.onNodeWithText("Downloads").performClick()
         rule.onNodeWithContentDescription("Paste link").performClick()
-        rule.onNodeWithText(link).assertIsDisplayed()
+        val input = rule.onNodeWithText(link)
+        input.assertIsDisplayed().performClick().assertIsFocused()
+        waitFor("Quick Add keyboard") { ime() }
+        input.performImeAction()
+        waitFor("Quick Add Done hides the keyboard") { !ime() }
+        input.assertIsNotFocused().assertTextContains(link)
         rule.onNodeWithText("Add Download").assertIsDisplayed()
         val repo = (activity.application as MyTubeApplication).container.downloadRepository
         assertTrue(runBlocking { repo.observeDownloads().first().isEmpty() })

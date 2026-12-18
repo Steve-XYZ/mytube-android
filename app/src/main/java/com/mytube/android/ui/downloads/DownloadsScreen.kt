@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
@@ -344,6 +345,7 @@ private fun QuickAdd(
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
     val input = remember { FocusRequester() }
+    val format = remember { FocusRequester() }
     var needsLink by remember(uiState.sourceUrl) { mutableStateOf(false) }
     val highlighted = colors.onSurface.copy(alpha = 0.07f).compositeOver(colors.surface)
     val compact = LocalDensity.current.fontScale > 1.2f
@@ -369,7 +371,7 @@ private fun QuickAdd(
             lineHeight = 20.sp,
             fontWeight = FontWeight.SemiBold,
         )
-        UrlInput(uiState, onSourceUrlChanged, onPaste, onFocusChanged, error != null || needsLink, input)
+        UrlInput(uiState, onSourceUrlChanged, onPaste, onFocusChanged, error != null || needsLink, input, format)
         if (needsLink && error == null) {
             Text(
                 stringResource(R.string.downloads_missing_link),
@@ -377,7 +379,7 @@ private fun QuickAdd(
                 color = colors.error, style = MaterialTheme.typography.bodySmall,
             )
         }
-        FormatPicker(uiState.formatPreset, onFormatSelected)
+        FormatPicker(uiState.formatPreset, onFormatSelected, format)
         if (error != null || uiState.duplicate) {
             Text(
                 text = stringResource(error ?: R.string.duplicate_download),
@@ -411,9 +413,11 @@ private fun UrlInput(
     onFocusChanged: (Boolean) -> Unit,
     isError: Boolean,
     input: FocusRequester,
+    format: FocusRequester,
 ) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
     val label = stringResource(R.string.downloads_url_label)
     var focused by remember { mutableStateOf(false) }
     val outline = when {
@@ -440,7 +444,12 @@ private fun UrlInput(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = {
-                    if (!focusManager.moveFocus(FocusDirection.Next)) focusManager.clearFocus()
+                    keyboard?.hide()
+                    // Next can wrap back to the only editable field on a touch device.
+                    // Give the existing selector focus without opening it or submitting.
+                    if (!uiState.formatPreset.userSelectable || !format.requestFocus()) {
+                        focusManager.clearFocus(force = true)
+                    }
                 }),
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(input)
                     .onFocusChanged {
@@ -489,6 +498,7 @@ private fun UrlInput(
 private fun FormatPicker(
     preset: DownloadFormatPreset,
     onFormatSelected: (DownloadFormatPreset) -> Unit,
+    focus: FocusRequester,
 ) {
     var expanded by remember(preset) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
@@ -505,10 +515,12 @@ private fun FormatPicker(
                 }
                 .then(
                     if (preset.userSelectable) {
-                        Modifier.clickable(role = Role.Button) {
-                            focusManager.clearFocus()
-                            expanded = true
-                        }
+                        Modifier.focusRequester(focus)
+                            .focusProperties { canFocus = true }
+                            .clickable(role = Role.Button) {
+                                focusManager.clearFocus()
+                                expanded = true
+                            }
                     } else {
                         Modifier
                     },

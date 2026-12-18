@@ -35,8 +35,8 @@ internal fun BrowserTab.destination(): StartingPoint? {
     return startingPoints.firstOrNull { it.url == entry && (origin == entry || origin in it.alternateOrigins) }
 }
 
-// A fresh Home request can reserve the final toolbar height without asserting a site identity.
-// Redirects, typed URLs, errors and history always fall back to normal browser controls.
+// A fresh request for a shortcut root can reserve toolbar space without asserting a site
+// identity. Redirects, deep links, errors and history use normal controls until confirmed.
 internal fun BrowserTab.openingOrigin(): String? {
     val requested = homeLink ?: return null
     if (!isLoading || committedOrigin != null || canGoBack || rendererGone || errorMessage != null) return null
