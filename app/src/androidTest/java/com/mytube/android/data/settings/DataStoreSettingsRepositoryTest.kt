@@ -31,6 +31,7 @@ class DataStoreSettingsRepositoryTest {
         )
         val repository = DataStoreSettingsRepository(dataStore)
 
+        repository.setSuggestCopiedLinks(false)
         repository.setThemeMode(ThemeMode.Dark)
         repository.setBlockThirdPartyCookies(false)
         repository.setSaveBrowsingHistory(false)
@@ -46,6 +47,7 @@ class DataStoreSettingsRepositoryTest {
         }
 
         assertEquals(ThemeMode.Dark, settings.themeMode)
+        assertFalse(settings.suggestCopiedLinks)
         assertFalse(settings.blockThirdPartyCookies)
         assertFalse(settings.saveBrowsingHistory)
         assertFalse(settings.detectPageImages)

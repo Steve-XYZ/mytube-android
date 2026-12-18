@@ -56,6 +56,10 @@ class FakeSettingsRepository(
     private val mutableSettings = MutableStateFlow(initialSettings)
     override val settings: Flow<AppSettings> = mutableSettings
 
+    override suspend fun setSuggestCopiedLinks(enabled: Boolean) {
+        mutableSettings.update { it.copy(suggestCopiedLinks = enabled) }
+    }
+
     override suspend fun setThemeMode(themeMode: ThemeMode) {
         mutableSettings.update { it.copy(themeMode = themeMode) }
     }

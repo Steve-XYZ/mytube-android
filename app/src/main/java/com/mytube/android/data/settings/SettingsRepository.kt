@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 interface SettingsRepository {
     val settings: Flow<AppSettings>
 
+    suspend fun setSuggestCopiedLinks(enabled: Boolean)
     suspend fun setThemeMode(themeMode: ThemeMode)
     suspend fun setBlockThirdPartyCookies(block: Boolean)
     suspend fun setSaveBrowsingHistory(save: Boolean)

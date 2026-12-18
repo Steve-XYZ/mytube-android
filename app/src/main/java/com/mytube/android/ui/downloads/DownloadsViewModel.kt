@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadTask
+import com.mytube.android.data.download.isTerminal
 import com.mytube.android.data.settings.SettingsRepository
 import com.mytube.android.download.DownloadQueueController
 import com.mytube.android.download.DownloadSource
@@ -13,24 +14,37 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class DownloadsUiState(
+    val pasted: Boolean = false,
     val downloads: List<DownloadTask> = emptyList(),
     val sourceUrl: String = "",
     val formatPreset: DownloadFormatPreset = DownloadFormatPreset.Video720p,
     val isSubmitting: Boolean = false,
-)
+    val sharedRequestId: Long? = null,
+) {
+    val duplicate = sourceUrl.isNotEmpty() && downloads.isNotEmpty() &&
+        DownloadSource.normalize(sourceUrl)?.let { url ->
+            downloads.any { !it.state.isTerminal && it.sourceUrl == url && it.formatPreset == formatPreset }
+        } == true
+}
 
 private data class DownloadInputState(
+    val pasted: Boolean = false,
     val sourceUrl: String = "",
     val selectedFormat: DownloadFormatPreset? = null,
     val refererUrl: String? = null,
     val isSubmitting: Boolean = false,
-)
+    val sharedRequestId: Long? = null,
+) {
+    val canPaste get() = sourceUrl.isEmpty() && !isSubmitting
+}
 
 class DownloadsViewModel(
     private val repository: DownloadRepository,
@@ -38,6 +52,10 @@ class DownloadsViewModel(
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
     private val inputState = MutableStateFlow(DownloadInputState())
+    // Do not start observing Room or queue progress on the Browser screen.
+    val canPasteNow get() = inputState.value.canPaste
+    val canPaste = inputState.map { it.canPaste }
+        .distinctUntilChanged()
     private val messageChannel = Channel<String>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
 
@@ -47,10 +65,12 @@ class DownloadsViewModel(
         settingsRepository.settings,
     ) { downloads, input, settings ->
         DownloadsUiState(
+            pasted = input.pasted,
             downloads = downloads,
             sourceUrl = input.sourceUrl,
             formatPreset = input.selectedFormat ?: settings.defaultDownloadFormat,
             isSubmitting = input.isSubmitting,
+            sharedRequestId = input.sharedRequestId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -58,10 +78,21 @@ class DownloadsViewModel(
         initialValue = DownloadsUiState(),
     )
 
-    fun updateSourceUrl(value: String) {
+    fun preparePaste(url: String): Boolean {
+        val current = inputState.value
+        if (!current.canPaste) return false
+        return inputState.compareAndSet(
+            current,
+            DownloadInputState(sourceUrl = url, pasted = true, selectedFormat = current.selectedFormat),
+        )
+    }
+
+    fun updateSourceUrl(value: String, sharedRequestId: Long? = null) {
         inputState.update {
             it.copy(
+                pasted = false,
                 sourceUrl = value,
+                sharedRequestId = sharedRequestId,
                 selectedFormat = it.selectedFormat?.takeIf(DownloadFormatPreset::userSelectable),
                 refererUrl = null,
             )
@@ -89,18 +120,21 @@ class DownloadsViewModel(
             messageChannel.trySend("Enter a valid HTTPS media page.")
             return
         }
-        if (inputState.value.isSubmitting) return
-        inputState.update { it.copy(isSubmitting = true) }
+        if (inputState.value.isSubmitting || inputState.value.sourceUrl != sourceUrl ||
+            uiState.value.duplicate
+        ) return
+        val submission = inputState.value.copy(isSubmitting = true)
+        inputState.value = submission
         viewModelScope.launch {
             runCatching {
                 coordinator.enqueue(
                     sourceUrl = normalized,
                     formatPreset = formatPreset,
-                    refererUrl = inputState.value.refererUrl,
+                    refererUrl = submission.refererUrl,
                 )
             }.onSuccess {
-                inputState.value = DownloadInputState()
-                messageChannel.send("Download added to the queue.")
+                // An edit or a second share (even of the same URL) belongs to the next request.
+                inputState.compareAndSet(submission, DownloadInputState())
             }.onFailure {
                 messageChannel.send("The download could not be queued.")
             }

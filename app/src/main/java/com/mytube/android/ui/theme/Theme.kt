@@ -1,6 +1,7 @@
 package com.mytube.android.ui.theme
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -10,35 +11,40 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 
-val BrandCoral = Color(0xFFFF4757)
-val BrandPink = Color(0xFFFF2D78)
+val BrandCoral = Color(0xFFE12D44)
+val BrandPink = Color(0xFFE51F68)
 
 private val DarkColorScheme = darkColorScheme(
-    primary = BrandCoral,
-    onPrimary = Color.White,
+    primary = Color(0xFFFF8796),
+    onPrimary = Color(0xFF400B1C),
     primaryContainer = Color(0xFF54172A),
     onPrimaryContainer = Color(0xFFFFD9E1),
-    secondary = BrandPink,
-    onSecondary = Color.White,
+    secondary = Color(0xFFFF95C0),
+    onSecondary = Color(0xFF450326),
+    secondaryContainer = Color(0xFF54172A),
+    onSecondaryContainer = Color(0xFFFFD9E1),
     background = Color(0xFF0E0E14),
     onBackground = Color(0xFFF2F0F5),
     surface = Color(0xFF17171F),
     onSurface = Color(0xFFF2F0F5),
     surfaceVariant = Color(0xFF242430),
     onSurfaceVariant = Color(0xFFC9C5D0),
-    outline = Color(0xFF44414E),
+    outline = Color(0xFF948E9C),
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Color(0xFFD91C55),
+    primary = Color(0xFFC7194D),
     onPrimary = Color.White,
     primaryContainer = Color(0xFFFFD9E2),
     onPrimaryContainer = Color(0xFF3E0019),
     secondary = Color(0xFFB81763),
+    secondaryContainer = Color(0xFFFFD9E2),
+    onSecondaryContainer = Color(0xFF69002B),
     onSecondary = Color.White,
     background = Color(0xFFF8F7FA),
     onBackground = Color(0xFF1D1B20),
@@ -65,11 +71,18 @@ fun MyTubeTheme(
         ThemeMode.Light -> false
         ThemeMode.Dark -> true
     }
+    val colors = if (useDarkTheme) DarkColorScheme else LightColorScheme
     val view = LocalView.current
 
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
+            // Before Android 10 the system button bar keeps the scrim chosen at launch
+            // even when the app switches theme independently of the device.
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                @Suppress("DEPRECATION")
+                window.navigationBarColor = colors.surface.toArgb()
+            }
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !useDarkTheme
                 isAppearanceLightNavigationBars = !useDarkTheme
@@ -78,7 +91,7 @@ fun MyTubeTheme(
     }
 
     MaterialTheme(
-        colorScheme = if (useDarkTheme) DarkColorScheme else LightColorScheme,
+        colorScheme = colors,
         shapes = MyTubeShapes,
         content = content,
     )

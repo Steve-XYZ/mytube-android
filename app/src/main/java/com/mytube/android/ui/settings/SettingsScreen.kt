@@ -5,8 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -20,13 +24,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.mytube.android.R
-import com.mytube.android.ui.theme.ThemeMode
 import com.mytube.android.data.download.DownloadFormatPreset
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import com.mytube.android.ui.theme.ThemeMode
 
 @Composable
 fun SettingsScreen(
+    suggestCopiedLinks: Boolean,
+    onSuggestCopiedLinksChanged: (Boolean) -> Unit,
     themeMode: ThemeMode,
     blockThirdPartyCookies: Boolean,
     saveBrowsingHistory: Boolean,
@@ -99,6 +103,14 @@ fun SettingsScreen(
         }
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    SettingSwitch(
+                        title = stringResource(R.string.suggest_copied_links),
+                        summary = stringResource(R.string.suggest_copied_links_summary),
+                        checked = suggestCopiedLinks,
+                        onCheckedChange = onSuggestCopiedLinksChanged,
+                    )
+                }
                 SettingSwitch(
                     title = stringResource(R.string.settings_detect_page_images),
                     summary = stringResource(R.string.settings_detect_page_images_summary),
@@ -131,12 +143,15 @@ private fun ThemeOption(
     onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(
             selected = selected,
-            onClick = onClick,
+            onClick = null,
+            modifier = Modifier.padding(horizontal = 12.dp),
         )
         Text(text = label)
     }
@@ -160,7 +175,7 @@ private fun SettingSwitch(
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(
                 text = title,
                 fontWeight = FontWeight.Medium,

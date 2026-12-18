@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class AppUiState(
+    val suggestCopiedLinks: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.System,
     val blockThirdPartyCookies: Boolean = true,
     val saveBrowsingHistory: Boolean = true,
@@ -26,6 +27,7 @@ class AppViewModel(
     val uiState = settingsRepository.settings
         .map { settings ->
             AppUiState(
+                suggestCopiedLinks = settings.suggestCopiedLinks,
                 themeMode = settings.themeMode,
                 blockThirdPartyCookies = settings.blockThirdPartyCookies,
                 saveBrowsingHistory = settings.saveBrowsingHistory,
@@ -38,6 +40,10 @@ class AppViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = AppUiState(),
         )
+
+    fun setSuggestCopiedLinks(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setSuggestCopiedLinks(enabled) }
+    }
 
     fun selectTheme(themeMode: ThemeMode) {
         viewModelScope.launch {
