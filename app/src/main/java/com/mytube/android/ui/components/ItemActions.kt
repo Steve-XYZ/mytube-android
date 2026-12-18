@@ -1,5 +1,21 @@
 package com.mytube.android.ui.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -35,7 +51,9 @@ internal fun ItemActions(
     primaryIsCardAction: Boolean = false,
 ) {
     var confirming by remember { mutableStateOf(false) }
-    FlowRow(
+    if (confirmRemoval && primaryIsCardAction && primary != null) {
+        MediaActions(primary, secondaryDescription) { confirming = true }
+    } else FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -79,5 +97,48 @@ internal fun ItemActions(
                 }) { Text(stringResource(R.string.action_remove)) }
             },
         )
+    }
+}
+
+@Composable
+private fun MediaActions(primary: Pair<Int, () -> Unit>, secondaryDescription: String, onRemove: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The entire row already exposes Play/Open to keyboard and screen readers.
+        Row(
+            Modifier.focusProperties { canFocus = false }.clearAndSetSemantics {}
+                .clickable(onClick = primary.second).heightIn(min = 48.dp).padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.background(Color(0xFFCA2D48), CircleShape).heightIn(min = 28.dp)
+                    .padding(horizontal = 11.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (primary.first == R.string.play_download) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp), Color.White)
+                } else {
+                    Icon(painterResource(R.drawable.ic_images), null, Modifier.size(16.dp), Color.White)
+                }
+                Text(stringResource(primary.first), fontSize = 14.sp, fontWeight = FontWeight.Medium,
+                    lineHeight = 18.sp, letterSpacing = 0.sp, color = Color.White)
+            }
+        }
+        Row(
+            Modifier.clickable(role = Role.Button, onClick = onRemove).heightIn(min = 48.dp).padding(bottom = 8.dp)
+                .semantics { contentDescription = secondaryDescription },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                Modifier.border(1.dp, colors.outlineVariant, CircleShape).heightIn(min = 28.dp)
+                    .padding(horizontal = 11.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(painterResource(R.drawable.ic_trash), null, Modifier.size(16.dp), colors.primary)
+                Text(stringResource(R.string.action_remove), fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.sp)
+            }
+        }
     }
 }

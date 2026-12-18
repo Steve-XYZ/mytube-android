@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +41,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -54,15 +52,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -75,21 +71,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytube.android.R
-import com.mytube.android.ui.theme.BrandCoral
-import com.mytube.android.ui.theme.BrandPink
 
 @Composable
 fun BrowserRoute(
@@ -102,6 +92,8 @@ fun BrowserRoute(
     onDownloadRequested: (String) -> Unit,
     onImageDownloadRequested: (DetectedPageImage, String) -> Unit,
     onLinkCopied: () -> Unit,
+    onPaste: () -> Unit,
+    onDismissSuggestion: (() -> Unit)?,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTab = uiState.activeTab
@@ -158,6 +150,9 @@ fun BrowserRoute(
         uiState = uiState,
         session = session,
         onAddressChanged = viewModel::updateAddress,
+        onPaste = onPaste,
+        onDismissSuggestion = onDismissSuggestion,
+        onMessage = onMessage,
         onGo = {
             if (!viewModel.requestNavigation()) {
                 onMessage("Enter a valid address or search.")
@@ -236,6 +231,9 @@ fun BrowserScreen(
     onHome: () -> Unit = {},
     onCopy: () -> Unit = {},
     onSubmitAddress: (String) -> Boolean = { false },
+    onPaste: () -> Unit = {},
+    onDismissSuggestion: (() -> Unit)? = null,
+    onMessage: (String) -> Unit = {},
 ) {
     val activeTab = uiState.activeTab
     val isBookmarked = activeTab.url in uiState.bookmarkedUrls
@@ -294,7 +292,7 @@ fun BrowserScreen(
                     onReload = onReload,
                 )
             }
-            TabRow(uiState, onSelectTab, onCloseTab, onAddTab) {
+            TabRow(uiState, onSelectTab, onCloseTab, onAddTab, home = home) {
                 if (uiState.showHome) {
                     IconButton(onClick = navigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, "Return to page")
@@ -347,6 +345,10 @@ fun BrowserScreen(
         ) {
             if (home) {
                 NewTabPage(
+                    tabId = activeTab.id,
+                    onMessage = onMessage,
+                    onPaste = onPaste,
+                    onDismissSuggestion = onDismissSuggestion,
                     address = uiState.address,
                     onAddressChanged = onAddressChanged,
                     onGo = onGo,
@@ -391,21 +393,25 @@ private fun TabRow(
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
     onAddTab: () -> Unit,
+    home: Boolean = false,
     actions: @Composable () -> Unit = {},
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
+            .then(if (home) Modifier.padding(start = 16.dp, end = 4.dp, bottom = 5.dp)
+                  else Modifier.padding(horizontal = 8.dp, vertical = 6.dp)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val singleHomeTab = home && uiState.tabs.size == 1
         TabStrip(
             tabs = uiState.tabs,
             activeTabId = uiState.activeTabId,
             onSelectTab = onSelectTab,
             onCloseTab = onCloseTab,
-            modifier = Modifier.weight(1f),
+            home = home,
+            modifier = if (singleHomeTab) Modifier.width(156.dp) else Modifier.weight(1f),
         )
         IconButton(
             enabled = uiState.tabs.size < BrowserViewModel.MaxTabs,
@@ -413,8 +419,11 @@ private fun TabRow(
         ) {
             Icon(Icons.Filled.Add, contentDescription = "New tab")
         }
+        if (singleHomeTab) Spacer(Modifier.weight(1f))
         actions()
+        if (home) OpenTabsButton(uiState, onSelectTab)
     }
+    if (home) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
 }
 
 @Composable
@@ -661,6 +670,7 @@ private fun TabStrip(
     onSelectTab: (Long) -> Unit,
     onCloseTab: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    home: Boolean = false,
 ) {
     val scroll = rememberScrollState()
     val activeIndex = tabs.indexOfFirst { it.id == activeTabId }
@@ -683,7 +693,7 @@ private fun TabStrip(
                         tab.destination()?.name ?: pageOrigin(tab.url)?.removePrefix("https://") ?: tab.title
                     } else tab.title
                 }
-                Card(
+                Box(
                     modifier = Modifier
                         .width(tabWidth)
                         .selectable(
@@ -691,14 +701,14 @@ private fun TabStrip(
                             role = Role.Tab,
                             onClick = { onSelectTab(tab.id) },
                         ),
-                    colors = CardDefaults.cardColors(
-                        containerColor = if (active) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant
-                        },
-                    ),
                 ) {
+                    val color = if (active) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceVariant
+                    Box(
+                        Modifier.matchParentSize()
+                            .padding(vertical = if (home) 4.dp else 0.dp)
+                            .background(color, if (home) MaterialTheme.shapes.small else MaterialTheme.shapes.medium),
+                    )
                     Row(
                         modifier = Modifier.padding(start = 12.dp, end = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -708,6 +718,8 @@ private fun TabStrip(
                             modifier = Modifier.weight(1f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            color = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                             style = MaterialTheme.typography.labelLarge,
                         )
                         IconButton(
@@ -716,152 +728,13 @@ private fun TabStrip(
                             Icon(
                                 Icons.Filled.Close,
                                 contentDescription = "Close $label",
+                                tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun NewTabPage(
-    address: String,
-    onAddressChanged: (String) -> Unit,
-    onGo: () -> Unit,
-    onOpenStartingPoint: (String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        BrandWordmark()
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = stringResource(R.string.browser_intro),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-        AddressField(
-            address = address,
-            onAddressChanged = onAddressChanged,
-            onGo = onGo,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = stringResource(R.string.browser_starting_points),
-            modifier = Modifier.fillMaxWidth().semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val columns = if (maxWidth >= 304.dp * LocalDensity.current.fontScale) 2 else 1
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                maxItemsInEachRow = columns,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                startingPoints.forEachIndexed { index, point ->
-                    StartingPointCard(
-                        point = point,
-                        accent = if (index % 2 == 0) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.secondary
-                        },
-                        modifier = if (columns == 1) {
-                            Modifier.weight(1f)
-                        } else {
-                            Modifier.weight(1f).fillMaxRowHeight()
-                        },
-                        onClick = { onOpenStartingPoint(point.url) },
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BrandWordmark() {
-    val wordmark = buildAnnotatedString {
-        append("My")
-        withStyle(
-            SpanStyle(
-                brush = Brush.horizontalGradient(listOf(BrandCoral, BrandPink)),
-                fontWeight = FontWeight.Black,
-            ),
-        ) {
-            append("Tube")
-        }
-    }
-
-    Text(
-        text = wordmark,
-        fontSize = 38.sp,
-        fontWeight = FontWeight.Black,
-        letterSpacing = (-1.2).sp,
-    )
-}
-
-@Composable
-private fun StartingPointCard(
-    point: StartingPoint,
-    accent: Color,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Card(
-        onClick = onClick,
-        modifier = modifier,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(accent.copy(alpha = 0.14f))
-                    .size(34.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = point.name.take(1),
-                    modifier = Modifier.clearAndSetSemantics {},
-                    color = accent,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(modifier = Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = point.name,
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = point.capabilities,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
         }
     }

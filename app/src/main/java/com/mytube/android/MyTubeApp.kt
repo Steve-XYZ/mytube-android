@@ -14,8 +14,22 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -145,8 +159,12 @@ fun MyTubeApp(
         handledThrough = maxOf(handledThrough, suggestion?.copiedAt ?: 0L)
         hint = null
     }
+    val draftMessage = stringResource(R.string.draft_present)
     val paste: () -> Unit = paste@{
-        if (!downloadsViewModel.canPasteNow) return@paste
+        if (!downloadsViewModel.canPasteNow) {
+            coroutineScope.launch { snackbarHostState.showSnackbar(draftMessage) }
+            return@paste
+        }
         val result = clipboard.paste(suggestion)
         handledThrough = System.currentTimeMillis()
         hint = null
@@ -227,7 +245,11 @@ fun MyTubeApp(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 Column {
-                    if (suggestion != null && currentDestination != SettingsDestination &&
+                    val showInBrowserHome = if (suggestion != null && currentDestination == BrowserDestination) {
+                        val browser by browserViewModel.uiState.collectAsStateWithLifecycle()
+                        browser.showHome || browser.activeTab.url == null
+                    } else false
+                    if (!showInBrowserHome && suggestion != null && currentDestination != SettingsDestination &&
                         currentDestination != DownloadsDestination &&
                         WindowInsets.ime.getBottom(LocalDensity.current) == 0
                     ) {
@@ -257,6 +279,8 @@ fun MyTubeApp(
                                 BrowserRoute(
                                     viewModel = browserViewModel,
                                     session = browserSession,
+                                    onPaste = paste,
+                                    onDismissSuggestion = dismiss.takeIf { suggestion != null },
                                     onLinkCopied = {
                                         handledThrough = System.currentTimeMillis()
                                         hint = null
@@ -351,14 +375,14 @@ fun MyTubeApp(
 }
 
 @Composable
-private fun MyTubeNavigationBar(
+internal fun MyTubeNavigationBar(
     currentDestination: AppDestination,
     onDestinationSelected: (AppDestination) -> Unit,
 ) {
     BoxWithConstraints {
         // Scale all labels together so the longest destination fits at large font sizes.
         val labels = topLevelDestinations.map { stringResource(it.label) }
-        val style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp)
+        val style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
         val measurer = rememberTextMeasurer()
         val widest = labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }
         val labelSize = with(LocalDensity.current) {
@@ -366,26 +390,45 @@ private fun MyTubeNavigationBar(
             val scale = (available / widest).coerceIn(0f, 1f)
             (style.fontSize.toPx() * scale).toSp()
         }
-        NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-            topLevelDestinations.forEachIndexed { index, destination ->
-                NavigationBarItem(
-                    selected = currentDestination == destination,
-                    onClick = { onDestinationSelected(destination) },
-                    icon = {
-                        Icon(
-                            imageVector = destination.icon,
-                            contentDescription = null,
-                        )
-                    },
-                    label = {
+        val colors = MaterialTheme.colorScheme
+        Column(Modifier.background(colors.surface)) {
+            HorizontalDivider(color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().windowInsetsPadding(
+                    WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ).selectableGroup(),
+            ) {
+                topLevelDestinations.forEachIndexed { index, destination ->
+                    val active = currentDestination == destination
+                    Column(
+                        modifier = Modifier.weight(1f).selectable(
+                            selected = active,
+                            role = Role.Tab,
+                            onClick = { onDestinationSelected(destination) },
+                        ).padding(top = 10.dp, bottom = 9.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier.width(64.dp).height(34.dp).then(
+                                if (active) Modifier.background(colors.secondaryContainer, CircleShape) else Modifier,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = destination.icon,
+                                contentDescription = null,
+                                tint = if (active) colors.onSurface else colors.onSurfaceVariant,
+                            )
+                        }
                         Text(
                             text = labels[index],
                             maxLines = 1,
-                            style = style.copy(fontSize = labelSize),
+                            color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                            style = style.copy(fontSize = labelSize, lineHeight = 20.sp),
                             overflow = TextOverflow.Ellipsis,
                         )
-                    },
-                )
+                    }
+                }
             }
         }
     }

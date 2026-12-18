@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_filter_all">All (%1$d)</string>
+    <string name="downloads_filter_downloading">Downloading (%1$d)</string>
+    <string name="downloads_filter_completed">Completed (%1$d)</string>
+    <string name="downloads_quick_add">Quick Add</string>
+    <string name="downloads_fhd">%1$s FHD</string>
+    <string name="downloads_no_active">No downloads in progress</string>
+    <string name="downloads_no_completed">No completed downloads</string>
+    <string name="downloads_completed_hint">Finished downloads will appear here and in Library.</string>
+    <string name="filter_all_short">All\n(%1$d)</string>
+    <string name="filter_active_short">Active\n(%1$d)</string>
+    <string name="filter_completed_short">Done\n(%1$d)</string>
+</resources>

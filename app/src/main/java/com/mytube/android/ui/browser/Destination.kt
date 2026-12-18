@@ -13,9 +13,9 @@ internal data class StartingPoint(
 internal val startingPoints = listOf(
     StartingPoint("YouTube", "Videos · Shorts", "https://www.youtube.com", setOf("https://m.youtube.com")),
     StartingPoint("Instagram", "Reels · Posts", "https://www.instagram.com"),
-    StartingPoint("TikTok", "Videos", "https://www.tiktok.com"),
+    StartingPoint("TikTok", "Videos · Trends", "https://www.tiktok.com"),
     StartingPoint("X", "Video posts", "https://x.com"),
-    StartingPoint("Vimeo", "Videos", "https://vimeo.com"),
+    StartingPoint("Vimeo", "Videos · HD", "https://vimeo.com"),
     StartingPoint("Facebook", "Videos · Reels", "https://www.facebook.com", setOf("https://m.facebook.com")),
 )
 

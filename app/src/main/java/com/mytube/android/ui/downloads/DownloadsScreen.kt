@@ -6,7 +6,13 @@ import android.os.Build
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,91 +20,83 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
+import com.mytube.android.ui.components.CompletedMediaRow
 import com.mytube.android.ui.components.EmptyStateCard
 import com.mytube.android.ui.components.ItemActions
-
-@Composable
-internal fun CopiedLinkBar(onPaste: () -> Unit, onDismiss: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
-    ) {
-        Button(
-            onClick = onPaste,
-            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-        ) {
-            Text(
-                stringResource(R.string.paste_copied_link),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
-        TextButton(onClick = onDismiss, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(stringResource(R.string.dismiss_suggestion))
-        }
-    }
-}
 
 @Composable
 fun DownloadsRoute(
@@ -198,6 +196,7 @@ fun DownloadsScreen(
     onDismissSuggestion: (() -> Unit)? = null,
     pasteError: Int? = null,
 ) {
+    var filter by rememberSaveable { mutableStateOf(DownloadFilter.All) }
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
 
@@ -208,6 +207,7 @@ fun DownloadsScreen(
     // A second share can contain the same URL while the user is deep in the queue.
     LaunchedEffect(sharedRequestId, uiState.pasted) {
         if (sharedRequestId != null || uiState.pasted) {
+            filter = DownloadFilter.All
             listState.scrollToItem(0)
             keyboard?.hide()
             // Clearing focus in keyboard mode can refocus the first field immediately.
@@ -217,138 +217,305 @@ fun DownloadsScreen(
 
     val title = stringResource(R.string.downloads_title)
     val error = pasteError?.takeIf { uiState.sourceUrl.isEmpty() && onDismissSuggestion == null }
+    val queue = remember(uiState.downloads) {
+        DownloadFilter.entries.associateWith { tab ->
+            when (tab) {
+                DownloadFilter.All -> uiState.downloads
+                DownloadFilter.Downloading -> uiState.downloads.filter {
+                    it.state == DownloadState.Running || it.state == DownloadState.Queued
+                }
+                DownloadFilter.Completed -> uiState.downloads.filter { it.state == DownloadState.Completed }
+            }
+        }
+    }
+    val visible = queue.getValue(filter)
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().semantics { paneTitle = title },
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         item {
-            if (onDismissSuggestion != null && uiState.sourceUrl.isEmpty() && !uiState.isSubmitting) {
-                CopiedLinkBar(onPaste, onDismissSuggestion)
-            } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = title,
-                        modifier = Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    if (!uiState.isSubmitting && (uiState.sourceUrl.isEmpty() || uiState.pasted)) {
-                        TextButton(
-                            onClick = {
-                                if (uiState.pasted) onSourceUrlChanged("") else onPaste()
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) {
-                            Text(stringResource(if (uiState.pasted) R.string.clear_link else R.string.paste_link))
-                        }
-                    }
+            DownloadHeader(title, filter, queue) { filter = it }
+        }
+        if (onDismissSuggestion != null && uiState.sourceUrl.isEmpty() && !uiState.isSubmitting) {
+            item {
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    CopiedLinkBar(onPaste, onDismissSuggestion)
                 }
             }
         }
-        item {
-            OutlinedTextField(
-                value = uiState.sourceUrl,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                onValueChange = onSourceUrlChanged,
-                label = {
-                    Text(
-                        stringResource(
-                            when {
-                                uiState.pasted -> R.string.pasted_link
-                                sharedRequestId != null -> R.string.downloads_shared_link
-                                else -> R.string.downloads_url_label
-                            },
-                        ),
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    )
+        // The clipboard suggestion can disappear on the first keystroke. Keep the input focused.
+        item(key = "quick-add") {
+            QuickAdd(
+                uiState = uiState,
+                onPaste = onPaste,
+                onSourceUrlChanged = onSourceUrlChanged,
+                onFocusChanged = { editingUrl = it },
+                onFormatSelected = onFormatSelected,
+                error = error,
+                onEnqueue = {
+                    focusManager.clearFocus()
+                    if (filter == DownloadFilter.Completed) filter = DownloadFilter.All
+                    onEnqueue()
                 },
-                placeholder = { Text("https://…") },
-                isError = error != null,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = {
-                    if (!focusManager.moveFocus(FocusDirection.Next)) focusManager.clearFocus()
-                }),
-                modifier = Modifier.fillMaxWidth().onFocusChanged { editingUrl = it.isFocused },
             )
         }
-        if (error != null) {
+        if (visible.isEmpty()) {
             item {
-                Text(
-                    stringResource(error),
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+                Box(Modifier.padding(horizontal = 16.dp)) {
+                    EmptyStateCard(
+                        title = stringResource(
+                            when (filter) {
+                                DownloadFilter.All -> R.string.downloads_empty_title
+                                DownloadFilter.Downloading -> R.string.downloads_no_active
+                                DownloadFilter.Completed -> R.string.downloads_no_completed
+                            },
+                        ),
+                        body = stringResource(
+                            when {
+                                filter == DownloadFilter.Completed -> R.string.downloads_completed_hint
+                                uiState.sourceUrl.isBlank() -> R.string.downloads_empty_body
+                                else -> R.string.downloads_ready_body
+                            },
+                        ),
+                        icon = Icons.AutoMirrored.Filled.List,
+                    )
+                }
             }
         }
-        item {
-            FormatPicker(uiState.formatPreset, onFormatSelected)
-        }
-        // Use the space of the disabled submit button for feedback, keeping queue actions in view.
-        if (error == null) {
-            item {
-                if (uiState.duplicate) {
-                    Text(
-                        text = stringResource(R.string.duplicate_download),
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodyMedium,
+        items(items = visible, key = DownloadTask::id) { task ->
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                if (task.state == DownloadState.Completed) {
+                    CompletedMediaRow(
+                        task = task,
+                        library = false,
+                        onOpen = { onOpen(task) },
+                        onRemove = { onDelete(task.id) },
                     )
                 } else {
-                    Button(
-                        onClick = {
-                            focusManager.clearFocus()
-                            onEnqueue()
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                        enabled = !uiState.isSubmitting && uiState.sourceUrl.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    DownloadCard(
+                        task = task,
+                        onPause = { onPause(task.id) },
+                        onResume = { onResume(task.id) },
+                        onCancel = { onCancel(task.id) },
+                        onDelete = { onDelete(task.id) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private enum class DownloadFilter(val label: Int) {
+    All(R.string.downloads_filter_all),
+    Downloading(R.string.downloads_filter_downloading),
+    Completed(R.string.downloads_filter_completed),
+}
+
+@Composable
+private fun DownloadHeader(
+    title: String,
+    filter: DownloadFilter,
+    queue: Map<DownloadFilter, List<DownloadTask>>,
+    select: (DownloadFilter) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(colors.surface)) {
+        Text(
+            text = title,
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp).semantics { heading() },
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Keep each filter discoverable when scaled labels need a separate count line.
+            val minimum = maxWidth / 3
+            val compact = maxWidth < 354.dp * LocalDensity.current.fontScale
+            val extreme = maxWidth < 203.dp * LocalDensity.current.fontScale || queue.getValue(DownloadFilter.All).size > 999
+            Row(Modifier.fillMaxWidth().then(
+                if (extreme) Modifier.horizontalScroll(rememberScrollState()) else Modifier,
+            ).selectableGroup()) {
+                DownloadFilter.entries.forEach { tab ->
+                    val active = tab == filter
+                    Box(
+                        modifier = (if (extreme) Modifier.widthIn(min = minimum) else Modifier.weight(1f))
+                            .heightIn(min = 48.dp)
+                            .drawBehind {
+                                val thickness = if (active) 2.dp.toPx() else 1.dp.toPx()
+                                val y = size.height - thickness / 2
+                                drawLine(
+                                    color = if (active) Color(0xFFE34568) else colors.outlineVariant,
+                                    start = Offset(0f, y),
+                                    end = Offset(size.width, y),
+                                    strokeWidth = thickness,
+                                )
+                            }
+                            .selectable(selected = active, role = Role.Tab, onClick = { select(tab) }),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            stringResource(
-                                if (uiState.isSubmitting) R.string.downloads_adding else R.string.downloads_add,
+                            text = stringResource(
+                                if (compact) when (tab) {
+                                    DownloadFilter.All -> R.string.filter_all_short
+                                    DownloadFilter.Downloading -> R.string.filter_active_short
+                                    DownloadFilter.Completed -> R.string.filter_completed_short
+                                } else tab.label,
+                                queue.getValue(tab).size,
                             ),
+                            textAlign = TextAlign.Center,
+                            letterSpacing = 0.sp,
+                            lineHeight = 16.sp,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) colors.onSurface else colors.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
                         )
                     }
                 }
             }
         }
-        if (uiState.downloads.isEmpty()) {
-            item {
-                EmptyStateCard(
-                    title = stringResource(R.string.downloads_empty_title),
-                    body = stringResource(
-                        if (uiState.sourceUrl.isBlank()) R.string.downloads_empty_body else R.string.downloads_ready_body,
-                    ),
-                    icon = Icons.AutoMirrored.Filled.List,
-                )
-            }
-        }
-        items(items = uiState.downloads, key = DownloadTask::id) { task ->
-            DownloadCard(
-                task = task,
-                onPause = { onPause(task.id) },
-                onResume = { onResume(task.id) },
-                onCancel = { onCancel(task.id) },
-                onDelete = { onDelete(task.id) },
-                onOpen = { onOpen(task) },
+    }
+}
+
+@Composable
+private fun QuickAdd(
+    uiState: DownloadsUiState,
+    onPaste: () -> Unit,
+    onSourceUrlChanged: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    onFormatSelected: (DownloadFormatPreset) -> Unit,
+    error: Int?,
+    onEnqueue: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    val highlighted = colors.onSurface.copy(alpha = 0.07f).compositeOver(colors.surface)
+    val compact = LocalDensity.current.fontScale > 1.2f
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (compact) 0.dp else 9.dp)
+            .background(Brush.linearGradient(listOf(highlighted, colors.surface)), shape)
+            .border(1.dp, colors.onSurface.copy(alpha = 0.15f), shape)
+            .padding(horizontal = 16.dp, vertical = if (compact) 6.dp else 15.dp),
+    ) {
+        Text(
+            text = stringResource(
+                when {
+                    uiState.pasted -> R.string.pasted_link
+                    uiState.sharedRequestId != null -> R.string.downloads_shared_link
+                    else -> R.string.downloads_quick_add
+                },
+            ),
+            modifier = Modifier.padding(bottom = 5.dp).semantics {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            },
+            style = MaterialTheme.typography.titleMedium,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        UrlInput(uiState, onSourceUrlChanged, onPaste, onFocusChanged, error != null)
+        FormatPicker(uiState.formatPreset, onFormatSelected)
+        if (error != null || uiState.duplicate) {
+            Text(
+                text = stringResource(error ?: R.string.duplicate_download),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (error != null) colors.error else colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            AddDownloadButton(
+                enabled = !uiState.isSubmitting && uiState.sourceUrl.isNotBlank(),
+                submitting = uiState.isSubmitting,
+                onEnqueue = onEnqueue,
             )
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UrlInput(
+    uiState: DownloadsUiState,
+    onSourceUrlChanged: (String) -> Unit,
+    onPaste: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
+    isError: Boolean,
+) {
+    val colors = MaterialTheme.colorScheme
+    val focusManager = LocalFocusManager.current
+    val label = stringResource(R.string.downloads_url_label)
+    var focused by remember { mutableStateOf(false) }
+    val outline = when {
+        isError -> colors.error
+        focused -> colors.primary
+        else -> colors.onSurface.copy(alpha = 0.24f)
+    }
+    val shape = RoundedCornerShape(8.dp)
+    Box(contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.matchParentSize().padding(vertical = 3.dp)
+                .background(colors.background, shape)
+                .border(1.dp, outline, shape),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicTextField(
+                value = uiState.sourceUrl,
+                onValueChange = onSourceUrlChanged,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (!focusManager.moveFocus(FocusDirection.Next)) focusManager.clearFocus()
+                }),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    .onFocusChanged {
+                        focused = it.isFocused
+                        onFocusChanged(it.isFocused)
+                    }
+                    .semantics { contentDescription = label },
+                decorationBox = { field ->
+                    Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
+                        if (uiState.sourceUrl.isEmpty()) {
+                            Text(label, color = colors.onSurfaceVariant, modifier = Modifier.clearAndSetSemantics {})
+                        }
+                        field()
+                    }
+                },
+            )
+            if (!uiState.isSubmitting && (uiState.sourceUrl.isEmpty() || uiState.pasted)) {
+                Box(
+                    modifier = Modifier.size(48.dp)
+                        .clickable(role = Role.Button) {
+                            if (uiState.pasted) onSourceUrlChanged("") else onPaste()
+                        }
+                        .padding(vertical = 3.dp)
+                        .background(
+                            colors.onSurface.copy(alpha = 0.14f),
+                            RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (uiState.pasted) {
+                        Icon(Icons.Filled.Close, stringResource(R.string.clear_link), tint = colors.onSurfaceVariant)
+                    } else {
+                        Icon(
+                            painterResource(R.drawable.ic_clipboard),
+                            stringResource(R.string.paste_link),
+                            tint = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun FormatPicker(
     preset: DownloadFormatPreset,
@@ -356,51 +523,103 @@ private fun FormatPicker(
 ) {
     var expanded by remember(preset) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
-
-    ExposedDropdownMenuBox(
-        expanded = expanded,
-        onExpandedChange = {
-            focusManager.clearFocus()
-            expanded = it
-        },
-    ) {
-        OutlinedTextField(
-            value = preset.displayName,
-            textStyle = MaterialTheme.typography.bodyMedium,
-            onValueChange = {},
-            readOnly = true,
-            label = { Text(stringResource(R.string.downloads_format)) },
-            trailingIcon = if (preset.userSelectable) {
-                { ExposedDropdownMenuDefaults.TrailingIcon(expanded) }
-            } else {
-                null
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .menuAnchor(
-                    type = ExposedDropdownMenuAnchorType.PrimaryNotEditable,
-                    enabled = preset.userSelectable,
-                ),
-        )
-        if (preset.userSelectable) {
-            ExposedDropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
-            ) {
-                val formats = DownloadFormatPreset.entries.filter(DownloadFormatPreset::userSelectable)
-                formats.forEach { option ->
-                    DropdownMenuItem(
-                        text = { Text(option.displayName) },
-                        leadingIcon = { RadioButton(selected = option == preset, onClick = null) },
-                        modifier = Modifier.semantics { selected = option == preset },
-                        onClick = {
-                            expanded = false
-                            onFormatSelected(option)
-                        },
-                    )
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.downloads_format)
+    val shape = RoundedCornerShape(8.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = maxWidth
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .semantics(mergeDescendants = true) {
+                    contentDescription = label
+                    stateDescription = preset.displayName
                 }
+                .then(
+                    if (preset.userSelectable) {
+                        Modifier.clickable(role = Role.Button) {
+                            focusManager.clearFocus()
+                            expanded = true
+                        }
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(vertical = 6.dp)
+                .background(colors.onSurface.copy(alpha = 0.06f), shape)
+                .border(1.dp, colors.onSurface.copy(alpha = 0.2f), shape)
+                .heightIn(min = 36.dp)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (preset == DownloadFormatPreset.ImageOriginal) {
+                Icon(painterResource(R.drawable.ic_images), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
+            } else if (LocalDensity.current.fontScale <= 1.2f) {
+                Icon(
+                    Icons.Filled.PlayArrow,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp, 14.dp)
+                        .background(colors.onSurfaceVariant, RoundedCornerShape(2.dp)),
+                    tint = colors.surface,
+                )
+            }
+            Text(
+                text = if (preset == DownloadFormatPreset.Video1080p && LocalDensity.current.fontScale <= 1.2f) {
+                    stringResource(R.string.downloads_fhd, preset.displayName)
+                } else {
+                    preset.displayName
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = if (LocalDensity.current.fontScale > 1.2f) 14.sp else 15.sp,
+                modifier = Modifier.weight(1f),
+            )
+            if (preset.userSelectable) {
+                Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
             }
         }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.width(width),
+        ) {
+            DownloadFormatPreset.entries.filter(DownloadFormatPreset::userSelectable).forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(option.displayName) },
+                    leadingIcon = { RadioButton(selected = option == preset, onClick = null) },
+                    modifier = Modifier.semantics { selected = option == preset },
+                    onClick = {
+                        expanded = false
+                        onFormatSelected(option)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddDownloadButton(enabled: Boolean, submitting: Boolean, onEnqueue: () -> Unit) {
+    val gradient = Brush.horizontalGradient(
+        listOf(Color(0xFFAE398B), Color(0xFFCB2D55), Color(0xFFFA534D)),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onEnqueue)
+            .padding(vertical = 6.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(gradient, alpha = if (enabled) 1f else 0.96f)
+            .heightIn(min = 36.dp)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_download), null, Modifier.size(20.dp), tint = Color.White)
+        Text(
+            text = stringResource(if (submitting) R.string.downloads_adding else R.string.downloads_add),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -411,22 +630,21 @@ private fun DownloadCard(
     onResume: () -> Unit,
     onCancel: () -> Unit,
     onDelete: () -> Unit,
-    onOpen: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(
                 text = task.title,
                 modifier = Modifier.semantics { heading() },
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
@@ -455,10 +673,9 @@ private fun DownloadCard(
                 DownloadState.Running, DownloadState.Queued -> R.string.downloads_pause to onPause
                 DownloadState.Paused -> R.string.downloads_resume to onResume
                 DownloadState.Failed -> R.string.downloads_retry to onResume
-                DownloadState.Completed -> R.string.downloads_open to onOpen
-                DownloadState.Cancelled -> null
+                DownloadState.Completed, DownloadState.Cancelled -> null
             }
-            val finished = task.state == DownloadState.Completed || task.state == DownloadState.Cancelled
+            val finished = task.state == DownloadState.Cancelled
             ItemActions(
                 title = task.title,
                 primary = action,
@@ -467,7 +684,7 @@ private fun DownloadCard(
                     if (finished) R.string.downloads_remove else R.string.downloads_cancel,
                     task.title,
                 ),
-                confirmRemoval = task.state == DownloadState.Completed,
+                confirmRemoval = false,
                 onSecondary = if (finished) onDelete else onCancel,
             )
         }

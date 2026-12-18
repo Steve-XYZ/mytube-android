@@ -48,7 +48,7 @@ class DownloadsScreenTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithText(DownloadFormatPreset.BestVideo.displayName).performClick()
-        composeRule.onNodeWithText("Add download")
+        composeRule.onNodeWithText("Add Download")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
@@ -64,7 +64,7 @@ class DownloadsScreenTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithText(DownloadFormatPreset.BestVideo.displayName).assertDoesNotExist()
-        composeRule.onNodeWithText("Add download").performScrollTo().performClick()
+        composeRule.onNodeWithText("Add Download").performScrollTo().performClick()
 
         composeRule.runOnIdle { assertEquals(listOf(DownloadFormatPreset.ImageOriginal), submitted) }
     }
@@ -144,12 +144,12 @@ class DownloadsScreenTest {
         state.value = DownloadsUiState()
         val suggest = mutableStateOf(true)
         showCompactScreen(suggest = suggest)
-        composeRule.onNodeWithText("Paste copied link").assertHeightIsAtLeast(48.dp)
-        composeRule.onNodeWithText("Dismiss").assertHeightIsAtLeast(48.dp).performClick()
-        composeRule.onNodeWithText("Paste link").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithContentDescription("Paste copied link").assertHeightIsAtLeast(48.dp)
+        composeRule.onNodeWithContentDescription("Dismiss").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithContentDescription("Paste link").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.onNodeWithText("Pasted link").assertIsDisplayed()
-        composeRule.onNodeWithText("Clear link").performClick()
-        composeRule.onNodeWithText("Paste link").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear link").performClick()
+        composeRule.onNodeWithContentDescription("Paste link").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
     }
 

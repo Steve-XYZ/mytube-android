@@ -5,6 +5,8 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -31,6 +33,8 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mytube.android.MainActivity
 import com.mytube.android.MyTubeApplication
+import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.ui.theme.ThemeMode
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -331,10 +335,76 @@ class BrowserRuntimeTest {
             activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", link))
         }
         rule.onNodeWithText("Downloads").performClick()
-        rule.onNodeWithText("Paste link").performClick()
+        rule.onNodeWithContentDescription("Paste link").performClick()
         rule.onNodeWithText(link).assertIsDisplayed()
-        rule.onNodeWithText("Add download").assertIsDisplayed()
+        rule.onNodeWithText("Add Download").assertIsDisplayed()
         val repo = (activity.application as MyTubeApplication).container.downloadRepository
         assertTrue(runBlocking { repo.observeDownloads().first().isEmpty() })
+    }
+
+    @Test fun settingsFiltersAndLocalPlaybackFromLibrary() {
+        disposableOnly()
+        val app = (activity.application as MyTubeApplication).container
+        val repo = app.downloadRepository
+        val fixture = java.io.File(activity.cacheDir, "sample.webm")
+        instrumentation.context.assets.open("local.webm").use { input ->
+            fixture.outputStream().use { output -> input.copyTo(output) }
+        }
+        val movie = app.mediaStorePublisher.publish(fixture)
+        val task = runBlocking {
+            repo.create("https://sample.invalid/fixture.webm", DownloadFormatPreset.BestVideo, null)
+        }
+        val filter = IntentFilter(Intent.ACTION_VIEW).apply {
+            addDataScheme("content")
+            addDataType("video/webm")
+        }
+        // Record and block the handoff before Android opens a player or chooser.
+        val monitor = instrumentation.addMonitor(filter, null, true)
+        try {
+            runBlocking {
+                assertTrue(repo.claimForRun(task.id, 1))
+                repo.updateTitle(task.id, "Local test movie")
+                assertTrue(repo.complete(task.id, movie.uri.toString(), movie.mimeType, movie.fileName))
+            }
+            fun navigate(tab: String) = rule.onNode(hasText(tab) and hasClickAction()).performClick()
+            fun awaitText(text: String) {
+                rule.waitUntil(15000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithText(text).assertIsDisplayed()
+            }
+            navigate("Settings")
+            rule.onNodeWithText("Dark theme").performClick()
+            rule.waitUntil(10000) { rule.onAllNodes(hasText("Dark theme") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Video · up to 1080p").performScrollTo().performClick()
+            rule.waitUntil(10000) { rule.onAllNodes(hasText("Video · up to 1080p") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            navigate("Downloads")
+            awaitText("Video · up to 1080p FHD")
+            awaitText("Completed (1)")
+            rule.onNodeWithText("Downloading (0)").performClick()
+            rule.onNodeWithText("Local test movie").assertDoesNotExist()
+            rule.onNodeWithText("Completed (1)").performClick()
+            awaitText("Local test movie")
+            navigate("Library")
+            awaitText("Local test movie")
+            rule.onNodeWithText("Audio").performClick()
+            rule.onNodeWithText("Local test movie").assertDoesNotExist()
+            rule.onNodeWithText("Videos").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput("movie")
+            rule.onNode(hasSetTextAction()).performImeAction()
+            awaitText("00:12")
+            rule.onNodeWithContentDescription("Remove download Local test movie").performClick()
+            rule.onNodeWithText("Cancel").performClick()
+            rule.onNodeWithText("Local test movie").performClick()
+            assertEquals(1, monitor.hits)
+            Log.i("MyTubeRuntime", "Verified settings, filters, local WebM duration and video handoff")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            runBlocking {
+                repo.delete(task.id)
+                app.settingsRepository.setThemeMode(ThemeMode.System)
+                app.settingsRepository.setDefaultDownloadFormat(DownloadFormatPreset.Video720p)
+            }
+            app.mediaStorePublisher.delete(movie.uri)
+            fixture.delete()
+        }
     }
 }

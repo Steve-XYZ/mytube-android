@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
 import com.mytube.android.data.browser.Bookmark
 import com.mytube.android.data.browser.BrowserRepository
 import com.mytube.android.data.browser.HistoryEntry
@@ -59,6 +61,34 @@ class LibraryScreenTest {
         composeRule.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performClick()
         composeRule.onNodeWithText("Your library is empty").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(listOf(image), opened) }
+    }
+
+    @Test
+    fun playlistsSearchOnlySavedPlaylistLinksAndOpenInBrowser() {
+        val playlist = "https://www.youtube.com/playlist?list=sample"
+        val model = LibraryViewModel(
+            StubBrowserRepository(
+                bookmarks = listOf(
+                    Bookmark(playlist, "Local mix", createdAt = 1),
+                    Bookmark("https://www.youtube.com.example.org/?list=ignored", "Other", createdAt = 2),
+                ),
+                history = emptyList(),
+            ),
+            StubDownloadRepository(),
+        )
+        val opened = mutableListOf<String>()
+        composeRule.setContent {
+            MyTubeTheme(ThemeMode.Light) {
+                LibraryScreen(model, onOpenUrl = { opened.add(it) }, onOpenDownload = { error("Unexpected media") })
+            }
+        }
+        composeRule.onNodeWithText("Playlists").performClick()
+        composeRule.onNodeWithText("Other").assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextInput("missing")
+        composeRule.onNodeWithText("No matching media").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Clear search").performClick()
+        composeRule.onNodeWithText("Local mix").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(playlist), opened) }
     }
 
     @Test
