@@ -189,7 +189,7 @@ fun MyTubeApp(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
-                    if (latestDestination == BrowserDestination) {
+                    if (latestDestination == BrowserDestination && !browserViewModel.uiState.value.showHome) {
                         browserSession.activate(browserViewModel.uiState.value.activeTabId)
                     }
                 }
@@ -257,6 +257,10 @@ fun MyTubeApp(
                                 BrowserRoute(
                                     viewModel = browserViewModel,
                                     session = browserSession,
+                                    onLinkCopied = {
+                                        handledThrough = System.currentTimeMillis()
+                                        hint = null
+                                    },
                                     blockThirdPartyCookies =
                                         appUiState.blockThirdPartyCookies,
                                     saveBrowsingHistory =

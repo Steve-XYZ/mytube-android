@@ -1,6 +1,8 @@
 package com.mytube.android.ui.browser
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.http.SslError
@@ -20,6 +22,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.annotation.RequiresApi
 import com.mytube.android.download.MediaUrlClassifier
 import java.util.concurrent.ConcurrentHashMap
@@ -29,6 +32,7 @@ import kotlinx.coroutines.flow.asStateFlow
 
 data class BrowserSessionCallbacks(
     val onPageStarted: (tabId: Long, url: String) -> Unit = { _, _ -> },
+    val onPageCommitted: (tabId: Long, url: String) -> Unit = { _, _ -> },
     val onPageStateChanged: (
         tabId: Long,
         url: String?,
@@ -65,6 +69,7 @@ class BrowserSession(
     var callbacks = BrowserSessionCallbacks()
     var blockThirdPartyCookies: Boolean = true
         set(value) {
+            if (field == value) return
             field = value
             webViews.values.forEach(::applyCookiePolicy)
         }
@@ -87,6 +92,19 @@ class BrowserSession(
         }
         webViewFor(tabId).loadUrl(url)
         return true
+    }
+
+    internal fun copyCurrentLink(tab: BrowserTab): Boolean {
+        val url = webViews[tab.id]?.url ?: return false
+        if (url != tab.url || tab.destination() == null) return false
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return false
+        return try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Page link", url))
+            if (Build.VERSION.SDK_INT < 33) Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
+            true
+        } catch (_: SecurityException) {
+            false
+        }
     }
 
     fun goBack(tabId: Long) {
@@ -207,11 +225,20 @@ class BrowserSession(
             }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (webViews[tabId] !== view || (view.url != null && view.url != url)) return
                 currentPageUrls[tabId] = url
                 callbacks.onPageStarted(tabId, url)
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String) {
+                if (webViews[tabId] === view && view.url == url && currentPageUrls[tabId] == url) {
+                    callbacks.onPageCommitted(tabId, url)
+                }
+            }
+
             override fun onPageFinished(view: WebView, url: String) {
+                // A late finish from before a redirect must not restore the previous site's label.
+                if (webViews[tabId] !== view || view.url != url || currentPageUrls[tabId] != url) return
                 callbacks.onPageFinished(tabId, url, view.title)
                 publishState(tabId, view, progress = 100)
             }
@@ -221,6 +248,7 @@ class BrowserSession(
                 url: String,
                 isReload: Boolean,
             ) {
+                if (webViews[tabId] !== view || (view.url != null && view.url != url)) return
                 currentPageUrls[tabId] = url
                 publishState(tabId, view, view.progress)
             }
@@ -250,7 +278,7 @@ class BrowserSession(
                 request: WebResourceRequest,
                 error: WebResourceError,
             ) {
-                if (request.isForMainFrame) {
+                if (request.isForMainFrame && webViews[tabId] === view) {
                     callbacks.onPageError(
                         tabId,
                         "The page could not be loaded. Check your connection and try again.",
@@ -264,6 +292,7 @@ class BrowserSession(
                 error: SslError,
             ) {
                 handler.cancel()
+                if (webViews[tabId] !== view) return
                 callbacks.onPageError(tabId, "The page has an invalid security certificate.")
             }
 
@@ -289,6 +318,7 @@ class BrowserSession(
                 callback: SafeBrowsingResponse,
             ) {
                 callback.backToSafety(true)
+                if (webViews[tabId] !== view) return
                 callbacks.onPageError(tabId, "Android Safe Browsing blocked this page.")
             }
         }
@@ -335,6 +365,7 @@ class BrowserSession(
     }
 
     private fun publishState(tabId: Long, webView: WebView, progress: Int) {
+        if (webViews[tabId] !== webView) return
         callbacks.onPageStateChanged(
             tabId,
             webView.url,
