@@ -74,8 +74,8 @@ class DownloadDatabaseTest {
         val duplicate = CompletableDeferred<String?>()
         withContext(Dispatchers.Main) {
             vm.updateSourceUrl(draft, 42)
-            vm.enqueueFromBrowser(media, DownloadFormatPreset.Video720p, "Local") { first.complete(it) }
-            vm.enqueueFromBrowser(media, DownloadFormatPreset.Video720p, "Local") { second.complete(it) }
+            vm.enqueueConfirmed(media, DownloadFormatPreset.Video720p, "Local") { first.complete(it) }
+            vm.enqueueConfirmed(media, DownloadFormatPreset.Video720p, "Local") { second.complete(it) }
         }
         withTimeout(10000) {
             assertEquals(null, first.await())
@@ -85,7 +85,7 @@ class DownloadDatabaseTest {
             assertTrue(repository.claimForRun(task.id, 1))
             assertTrue(repository.pause(task.id))
             withContext(Dispatchers.Main) {
-                vm.enqueueFromBrowser(media, DownloadFormatPreset.Video720p, "Other") { duplicate.complete(it) }
+                vm.enqueueConfirmed(media, DownloadFormatPreset.Video720p, "Other") { duplicate.complete(it) }
             }
             assertTrue(duplicate.await()!!.contains("already"))
             assertEquals(1, repository.observeDownloads().first().size)

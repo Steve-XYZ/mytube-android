@@ -48,9 +48,9 @@
     <string name="settings_detect_page_images_summary">Allow scanning the active page for meaningful images. Scanning only runs when you request it.</string>
     <string name="content_description_go">Open address</string>
     <string name="suggest_copied_links">Suggest copied links</string>
-    <string name="suggest_copied_links_summary">Show a shortcut when Android detects a recent link. MyTube reads the text only when you tap Paste.</string>
+    <string name="suggest_copied_links_summary">Show a download shortcut for recent links detected by Android. MyTube reads the link only when you tap Download or Paste.</string>
     <string name="paste_link">Paste link</string>
-    <string name="paste_copied_link">Paste copied link</string>
+    <string name="download_copied_link">Download</string>
     <string name="dismiss_suggestion">Dismiss</string>
     <string name="pasted_link">Pasted link</string>
     <string name="clear_link">Clear link</string>
@@ -59,7 +59,7 @@
     <string name="paste_sensitive">Sensitive content skipped. Use Share instead.</string>
     <string name="paste_unsupported">Paste one media link.</string>
     <string name="duplicate_download">Already queued in this format.</string>
-    <string name="clipboard_prompt">Link detected in clipboard · Download now?</string>
+    <string name="clipboard_prompt">Copied link</string>
     <string name="draft_present">Finish or clear the current link in Downloads first.</string>
     <string name="play_download">Play</string>
     <string name="library_search">Search downloaded media</string>

@@ -96,7 +96,6 @@ fun BrowserRoute(
     onImageDownloadRequested: (DetectedPageImage, String) -> Unit,
     onLinkCopied: () -> Unit,
     onPaste: () -> Unit,
-    onDismissSuggestion: (() -> Unit)?,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTab = uiState.activeTab
@@ -154,7 +153,6 @@ fun BrowserRoute(
         session = session,
         onAddressChanged = viewModel::updateAddress,
         onPaste = onPaste,
-        onDismissSuggestion = onDismissSuggestion,
         onMessage = onMessage,
         onGo = {
             if (!viewModel.requestNavigation()) {
@@ -233,7 +231,6 @@ fun BrowserScreen(
     onCopy: () -> Unit = {},
     onSubmitAddress: (String) -> Boolean = { false },
     onPaste: () -> Unit = {},
-    onDismissSuggestion: (() -> Unit)? = null,
     onMessage: (String) -> Unit = {},
 ) {
     val activeTab = uiState.activeTab
@@ -325,7 +322,6 @@ fun BrowserScreen(
                     tabId = activeTab.id,
                     onMessage = onMessage,
                     onPaste = onPaste,
-                    onDismissSuggestion = onDismissSuggestion,
                     address = uiState.address,
                     onAddressChanged = onAddressChanged,
                     onGo = onGo,

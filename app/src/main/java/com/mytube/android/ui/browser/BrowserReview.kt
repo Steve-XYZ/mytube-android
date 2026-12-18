@@ -79,7 +79,7 @@ internal fun BrowserReview(
         if (!matches(browser.uiState.value) || session.reviewPage(source) !== page) {
             onDismiss()
         } else {
-            downloads.enqueueFromBrowser(media.url, selection.format, selection.name) { failure ->
+            downloads.enqueueConfirmed(media.url, selection.format, selection.name) { failure ->
                 submitting = false
                 if (failure == null) onQueued(muted) else error = failure
             }
