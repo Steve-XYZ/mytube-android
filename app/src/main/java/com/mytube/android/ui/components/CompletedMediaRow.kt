@@ -73,7 +73,7 @@ internal fun CompletedMediaRow(
         }
     }
     val extension = task.fileName?.substringAfterLast('.', "")?.takeIf { it.length in 1..5 }?.uppercase()
-    val date = remember(task.updatedAt, LocalConfiguration.current.locales) {
+    val date = remember(library, task.updatedAt, LocalConfiguration.current.locales) {
         if (library) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(task.updatedAt)) else null
     }
     val caption = listOfNotNull(task.formatPreset.displayName, date, size?.replace(' ', '\u00a0')?.takeIf { library }, extension)
@@ -88,6 +88,7 @@ internal fun CompletedMediaRow(
     )) {
         val large = LocalDensity.current.fontScale > 1.25f
         val width = minOf(128.dp, maxWidth * if (large) 0.29f else 0.355f)
+        val fitsBadge = width >= (16.dp + 8.dp * (tag?.length ?: 0) * LocalDensity.current.fontScale)
         val separateActions = large || maxWidth - width < 194.dp
         @Composable fun Actions() {
             ItemActions(
@@ -115,7 +116,7 @@ internal fun CompletedMediaRow(
                         image -> Icon(painterResource(R.drawable.ic_images), null, tint = colors.onSurfaceVariant)
                         else -> Icon(Icons.Default.PlayArrow, null, Modifier.size(32.dp), colors.onSurfaceVariant)
                     }
-                    if (!tag.isNullOrEmpty() && !large) {
+                    if (!tag.isNullOrEmpty() && fitsBadge) {
                         Text(
                             tag,
                             Modifier.align(if (library) Alignment.BottomEnd else Alignment.TopEnd)
@@ -144,9 +145,9 @@ internal fun CompletedMediaRow(
                     }
                     val preset = task.formatPreset
                     val hasVideoBadge = preview.resolution != null && preset != DownloadFormatPreset.BestVideo
-                    if (library || large || !hasVideoBadge) {
+                    if (library || !fitsBadge || !hasVideoBadge) {
                         Text(
-                            if (large && tag != null && tag != extension) "$caption · $tag" else caption,
+                            if (!fitsBadge && tag != null && tag != extension) "$caption · $tag" else caption,
                             Modifier.padding(top = 3.dp), color = colors.onSurfaceVariant,
                             fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp,
                         )

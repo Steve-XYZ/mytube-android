@@ -131,33 +131,36 @@ internal fun NewTabPage(
     onPaste: () -> Unit,
     onDismissSuggestion: (() -> Unit)?,
 ) {
+    val compact = LocalDensity.current.fontScale > 1.2f
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 32.dp, bottom = 16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = if (compact) 8.dp else 32.dp, bottom = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BrandWordmark()
-        Spacer(Modifier.height(5.dp))
-        Text(
-            stringResource(R.string.browser_intro),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp),
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(24.dp))
+        if (!compact) {
+            Spacer(Modifier.height(5.dp))
+            Text(
+                stringResource(R.string.browser_intro),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium.copy(letterSpacing = 0.sp),
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(if (compact) 10.dp else 24.dp))
         HomeSearch(tabId, address, onAddressChanged, onGo, onPaste, onMessage)
         if (onDismissSuggestion != null) {
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
             CopiedLinkBar(onPaste, onDismissSuggestion)
         }
-        Spacer(Modifier.height(21.dp))
+        Spacer(Modifier.height(if (compact) 8.dp else 21.dp))
         Text(
             stringResource(R.string.browser_starting_points),
             modifier = Modifier.fillMaxWidth().semantics { heading() },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
         )
-        Spacer(Modifier.height(11.dp))
+        Spacer(Modifier.height(if (compact) 6.dp else 11.dp))
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val columns = if (maxWidth >= 148.dp + 182.dp * LocalDensity.current.fontScale) 2 else 1
             FlowRow(
@@ -330,9 +333,11 @@ private fun StartingPointCard(point: StartingPoint, modifier: Modifier, onClick:
     val highlight = if (art.icon == R.drawable.brand_instagram) {
         Modifier.drawWithCache {
             val glow = Brush.radialGradient(
-                colors = listOf(Color(0xFFFFAD4A), Color(0xDDDF4F51), Color.Transparent),
-                center = Offset(size.width * 0.2f, size.height * 1.25f),
-                radius = size.height * 1.35f,
+                0f to Color(0xFFFFAD4A),
+                0.38f to Color(0xDDC53542),
+                1f to Color.Transparent,
+                center = Offset(34.dp.toPx(), size.height + 18.dp.toPx()),
+                radius = 94.dp.toPx(),
             )
             onDrawBehind { drawRect(glow) }
         }

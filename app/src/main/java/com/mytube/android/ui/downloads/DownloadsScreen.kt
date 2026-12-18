@@ -59,6 +59,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -222,7 +224,7 @@ fun DownloadsScreen(
             when (tab) {
                 DownloadFilter.All -> uiState.downloads
                 DownloadFilter.Downloading -> uiState.downloads.filter {
-                    it.state == DownloadState.Running || it.state == DownloadState.Queued
+                    it.state == DownloadState.Running || it.state == DownloadState.Queued || it.state == DownloadState.Paused
                 }
                 DownloadFilter.Completed -> uiState.downloads.filter { it.state == DownloadState.Completed }
             }
@@ -390,6 +392,8 @@ private fun QuickAdd(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(12.dp)
+    val input = remember { FocusRequester() }
+    var needsLink by remember(uiState.sourceUrl) { mutableStateOf(false) }
     val highlighted = colors.onSurface.copy(alpha = 0.07f).compositeOver(colors.surface)
     val compact = LocalDensity.current.fontScale > 1.2f
     Column(
@@ -414,7 +418,14 @@ private fun QuickAdd(
             lineHeight = 20.sp,
             fontWeight = FontWeight.SemiBold,
         )
-        UrlInput(uiState, onSourceUrlChanged, onPaste, onFocusChanged, error != null)
+        UrlInput(uiState, onSourceUrlChanged, onPaste, onFocusChanged, error != null || needsLink, input)
+        if (needsLink && error == null) {
+            Text(
+                stringResource(R.string.downloads_missing_link),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.error, style = MaterialTheme.typography.bodySmall,
+            )
+        }
         FormatPicker(uiState.formatPreset, onFormatSelected)
         if (error != null || uiState.duplicate) {
             Text(
@@ -427,9 +438,15 @@ private fun QuickAdd(
             )
         } else {
             AddDownloadButton(
-                enabled = !uiState.isSubmitting && uiState.sourceUrl.isNotBlank(),
                 submitting = uiState.isSubmitting,
-                onEnqueue = onEnqueue,
+                onEnqueue = {
+                    if (uiState.sourceUrl.isBlank()) {
+                        needsLink = true
+                        input.requestFocus()
+                    } else {
+                        onEnqueue()
+                    }
+                },
             )
         }
     }
@@ -442,6 +459,7 @@ private fun UrlInput(
     onPaste: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
     isError: Boolean,
+    input: FocusRequester,
 ) {
     val colors = MaterialTheme.colorScheme
     val focusManager = LocalFocusManager.current
@@ -473,7 +491,7 @@ private fun UrlInput(
                 keyboardActions = KeyboardActions(onDone = {
                     if (!focusManager.moveFocus(FocusDirection.Next)) focusManager.clearFocus()
                 }),
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).focusRequester(input)
                     .onFocusChanged {
                         focused = it.isFocused
                         onFocusChanged(it.isFocused)
@@ -598,15 +616,15 @@ private fun FormatPicker(
 }
 
 @Composable
-private fun AddDownloadButton(enabled: Boolean, submitting: Boolean, onEnqueue: () -> Unit) {
+private fun AddDownloadButton(submitting: Boolean, onEnqueue: () -> Unit) {
     val gradient = Brush.horizontalGradient(
         listOf(Color(0xFFAE398B), Color(0xFFCB2D55), Color(0xFFFA534D)),
     )
     Row(
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = onEnqueue)
+        modifier = Modifier.fillMaxWidth().clickable(enabled = !submitting, role = Role.Button, onClick = onEnqueue)
             .padding(vertical = 6.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(gradient, alpha = if (enabled) 1f else 0.96f)
+            .background(gradient, alpha = if (submitting) 0.6f else 1f)
             .heightIn(min = 36.dp)
             .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

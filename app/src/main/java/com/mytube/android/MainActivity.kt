@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     browserViewModel = browserViewModel,
                     downloadsViewModel = downloadsViewModel,
                     libraryViewModel = libraryViewModel,
+                    onRoomySettingsChanged = appViewModel::setRoomySettings,
                     onSuggestCopiedLinksChanged = appViewModel::setSuggestCopiedLinks,
                     onThemeModeSelected = appViewModel::selectTheme,
                     onBlockThirdPartyCookiesChanged =

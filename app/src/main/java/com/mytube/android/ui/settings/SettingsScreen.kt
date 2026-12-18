@@ -84,10 +84,12 @@ fun SettingsScreen(
     onSaveBrowsingHistoryChanged: (Boolean) -> Unit,
     onDetectPageImagesChanged: (Boolean) -> Unit,
     onDefaultDownloadFormatSelected: (DownloadFormatPreset) -> Unit,
+    roomySettings: Boolean,
+    onRoomySettingsChanged: (Boolean) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
-    val spacious = LocalDensity.current.fontScale > 1.1f || accessibility?.isTouchExplorationEnabled == true
+    val spacious = roomySettings || LocalDensity.current.fontScale > 1.05f || accessibility?.isEnabled == true
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Box(
             modifier = Modifier.fillMaxWidth().background(colors.surface)
@@ -179,6 +181,12 @@ fun SettingsScreen(
                             onCheckedChange = onSuggestCopiedLinksChanged,
                         )
                     }
+                    SettingSwitch(
+                        title = stringResource(R.string.roomy_settings),
+                        summary = stringResource(R.string.roomy_settings_hint),
+                        checked = roomySettings,
+                        onCheckedChange = onRoomySettingsChanged,
+                    )
                     SettingSwitch(
                         title = stringResource(R.string.settings_block_third_party_cookies),
                         summary = stringResource(R.string.settings_block_third_party_cookies_summary),

@@ -11,4 +11,5 @@
     <string name="filter_all_short">All\n(%1$d)</string>
     <string name="filter_active_short">Active\n(%1$d)</string>
     <string name="filter_completed_short">Done\n(%1$d)</string>
+    <string name="downloads_missing_link">Enter or paste a link first.</string>
 </resources>

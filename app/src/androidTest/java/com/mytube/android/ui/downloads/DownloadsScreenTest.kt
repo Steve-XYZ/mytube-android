@@ -140,6 +140,35 @@ class DownloadsScreenTest {
     }
 
     @Test
+    fun pausingKeepsResumeInTheActiveFilter() {
+        val running = DownloadTask(
+            id = "active", sourceUrl = sourceUrl, title = "Local sample",
+            formatPreset = DownloadFormatPreset.Video720p, state = DownloadState.Running,
+            createdAt = 1, updatedAt = 2,
+        )
+        state.value = DownloadsUiState(downloads = listOf(running))
+        showCompactScreen(height = 488)
+        composeRule.onNodeWithText("Active\n(1)").performClick()
+        composeRule.onNodeWithContentDescription("Pause Local sample").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf(running.id), paused)
+            state.value = state.value.copy(downloads = listOf(running.copy(state = DownloadState.Paused)))
+        }
+        composeRule.onNodeWithContentDescription("Resume Local sample").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(running.id), retried) }
+    }
+
+    @Test
+    fun emptyActionFocusesLinkWithoutSubmitting() {
+        state.value = DownloadsUiState()
+        showCompactScreen()
+        composeRule.onNodeWithText("Add Download").performScrollTo().performClick()
+        composeRule.onNodeWithContentDescription("Media page URL").assertIsFocused()
+        composeRule.onNodeWithText("Enter or paste a link first.").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(0, submitted.size) }
+    }
+
+    @Test
     fun dismissThenPasteAndClearNeverSubmits() {
         state.value = DownloadsUiState()
         val suggest = mutableStateOf(true)

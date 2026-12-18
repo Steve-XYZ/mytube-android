@@ -9,4 +9,6 @@
     <string name="settings_storage_unavailable">Device storage unavailable</string>
     <string name="settings_advanced">Advanced Features</string>
     <string name="settings_gallery_hint">Scan for images only when requested</string>
+    <string name="roomy_settings">Larger touch targets</string>
+    <string name="roomy_settings_hint">Keep theme and format choices spaced farther apart.</string>
 </resources>

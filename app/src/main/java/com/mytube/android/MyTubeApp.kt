@@ -98,6 +98,7 @@ fun MyTubeApp(
     browserViewModel: BrowserViewModel,
     downloadsViewModel: DownloadsViewModel,
     libraryViewModel: LibraryViewModel,
+    onRoomySettingsChanged: (Boolean) -> Unit,
     onSuggestCopiedLinksChanged: (Boolean) -> Unit,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onBlockThirdPartyCookiesChanged: (Boolean) -> Unit,
@@ -335,6 +336,8 @@ fun MyTubeApp(
 
                             SettingsDestination -> NavEntry(key) {
                                 SettingsScreen(
+                                    roomySettings = currentSettings.roomySettings,
+                                    onRoomySettingsChanged = onRoomySettingsChanged,
                                     suggestCopiedLinks = suggestionsEnabled,
                                     onSuggestCopiedLinksChanged = { enabled ->
                                         suggestionsBlocked = !enabled
