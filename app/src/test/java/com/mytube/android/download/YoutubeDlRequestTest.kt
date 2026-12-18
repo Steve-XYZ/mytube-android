@@ -3,6 +3,7 @@ package com.mytube.android.download
 import com.mytube.android.data.download.DownloadFormatPreset
 import java.io.File
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,12 +16,50 @@ class YoutubeDlRequestTest {
             outputDirectory = File("/tmp/download"),
         ).buildCommand()
 
-        assertTrue(command.contains("bv*[height<=720]+ba/b[height<=720]"))
+        assertTrue(command.contains("bv*[height<=720]+ba/b[height<=720]/b[height<=?720]"))
         assertFalse(command.contains("bv*[height<=720]+ba/b[height<=720]/b"))
         assertTrue(command.contains("--merge-output-format"))
         assertTrue(command.contains("mp4"))
         assertTrue(command.contains("--no-playlist"))
         assertFalse(command.contains("--extract-audio"))
+    }
+
+    @Test
+    fun `all limits prefer known formats and reject files outside the cap`() {
+        for ((preset, limit) in listOf(
+            DownloadFormatPreset.Video480p to 480,
+            DownloadFormatPreset.Video720p to 720,
+            DownloadFormatPreset.Video1080p to 1080,
+        )) {
+            assertTrue(preset.formatSelector.endsWith("/b[height<=$limit]/b[height<=?$limit]"))
+            verifyVideoHeight(limit, limit)
+            verifyVideoHeight(limit - 1, limit)
+            val tooLarge = assertThrows(VideoHeightException::class.java) { verifyVideoHeight(limit + 1, limit) }
+            val message = downloadErrorMessage(tooLarge, preset)
+            assertTrue(message.contains("${limit + 1}p"))
+            assertTrue(message.contains("${limit}p"))
+            for (height in listOf(null, 0)) {
+                val unknown = assertThrows(VideoHeightException::class.java) { verifyVideoHeight(height, limit) }
+                assertTrue(downloadErrorMessage(unknown, preset).contains("Best video"))
+            }
+        }
+    }
+
+    @Test
+    fun `errors give recovery steps without exposing source details or mistaking page for age`() {
+        fun message(detail: String) = downloadErrorMessage(Exception(detail), DownloadFormatPreset.Video720p)
+        val unavailable = message("ERROR: https://example.com/page?token=secret Requested format is not available")
+        assertTrue(unavailable.contains("720p"))
+        assertTrue(unavailable.contains("Best video"))
+        assertFalse(unavailable.contains("secret"))
+        assertTrue(message("HTTP Error 403: Forbidden").contains("denied access"))
+        assertTrue(message("HTTP Error 404").contains("fresh link"))
+        assertTrue(message("ENOSPC").contains("storage"))
+        assertTrue(message("Unable to download webpage: timed out").contains("connection"))
+        assertTrue(message("Sign in to confirm your age").contains("restricted"))
+        assertTrue(message("The selected image is larger than 50 MB").contains("smaller image"))
+        assertTrue(message("Unsupported URL").contains("original media page"))
+        assertFalse(message("Unable to extract webpage").contains("restricted"))
     }
 
     @Test

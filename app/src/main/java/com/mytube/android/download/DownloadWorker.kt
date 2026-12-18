@@ -134,7 +134,7 @@ class DownloadWorker(
         } catch (error: Throwable) {
             val state = repository.get(downloadId)?.state
             if (state == DownloadState.Running || state == DownloadState.Queued) {
-                repository.fail(downloadId, userMessageFor(error))
+                repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))
             }
             Result.failure()
         } finally {
@@ -215,19 +215,6 @@ class DownloadWorker(
         )
     }
 
-    private fun userMessageFor(error: Throwable): String {
-        val message = error.message.orEmpty().lowercase()
-        return when {
-            "network" in message || "connection" in message ||
-                "resolve" in message || "timed out" in message ->
-                "The network connection failed. Check your connection and retry."
-            "unsupported" in message -> "This site or media URL is not supported."
-            "private" in message || "sign in" in message || "age" in message ->
-                "This media requires sign-in or is not publicly available."
-            else -> "MyTube could not download this media."
-        }
-    }
-
     private data class ProgressUpdate(
         val progress: Int,
         val etaSeconds: Long?,
@@ -245,3 +232,35 @@ class DownloadWorker(
 
 private fun Int.absoluteValueMod(divisor: Int): Int =
     if (this == Int.MIN_VALUE) 0 else kotlin.math.abs(this) % divisor
+
+internal fun downloadErrorMessage(error: Throwable, preset: DownloadFormatPreset): String {
+    if (error is VideoHeightException) {
+        return if (error.height != null && error.height > error.limit) {
+            "This video is ${error.height}p, above your ${error.limit}p limit. Add it again with a higher limit or Best video."
+        } else {
+            "MyTube couldn't verify the video resolution. To save it without a limit, add it again with Best video."
+        }
+    }
+    val message = error.message.orEmpty().lowercase()
+    return when {
+        "requested format is not available" in message && preset.maxHeight != null ->
+            "No video is available within your ${preset.maxHeight}p limit. Add the link again with Best video."
+        "requested format is not available" in message ->
+            "This format isn't available. Add the link again with a different format."
+        "no space left" in message || "enospc" in message ->
+            "There isn't enough storage. Free up space and retry."
+        "image is larger than 50 mb" in message -> "This image exceeds 50 MB. Choose a smaller image."
+        "not an image" in message -> "This link doesn't point to an image. Choose another image."
+        "http error 404" in message || "http 404" in message ->
+            "The file wasn't found. Open the page and copy a fresh link."
+        "http error 403" in message || "http 403" in message ->
+            "The site denied access. Open the page and check whether the link still works."
+        "private video" in message || "sign in" in message || "age-restricted" in message ->
+            "This media is restricted. Try a publicly accessible link."
+        "network" in message || "connection" in message || "resolve" in message ||
+            "timed out" in message || error is java.net.UnknownHostException ->
+            "Check your internet connection and retry."
+        "unsupported url" in message -> "This link isn't supported. Try the original media page."
+        else -> "Download failed. Check that the link opens in Browser, then retry."
+    }
+}
