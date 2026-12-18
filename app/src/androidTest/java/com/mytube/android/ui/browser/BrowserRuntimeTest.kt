@@ -77,7 +77,10 @@ class BrowserRuntimeTest {
         return null
     }
 
-    private fun prepareFixture(html: String) {
+    private fun prepareFixture(
+        html: String,
+        onVisible: (String, () -> Unit) -> Unit = { _, commit -> commit() },
+    ) {
         disposableOnly()
         waitFor("active browser window") { activity.hasWindowFocus() }
         // Materialize an empty tab first so the fixture is installed before tapping the real tile.
@@ -95,7 +98,9 @@ class BrowserRuntimeTest {
                     client.shouldOverrideUrlLoading(view, request)
                 override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) =
                     client.onPageStarted(view, url, icon)
-                override fun onPageCommitVisible(view: WebView, url: String) = client.onPageCommitVisible(view, url)
+                override fun onPageCommitVisible(view: WebView, url: String) {
+                    onVisible(url) { client.onPageCommitVisible(view, url) }
+                }
                 override fun onPageFinished(view: WebView, url: String) = client.onPageFinished(view, url)
                 override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) =
                     client.doUpdateVisitedHistory(view, url, reload)
@@ -137,6 +142,28 @@ class BrowserRuntimeTest {
         rule.onNode(hasSetTextAction()).assertDoesNotExist()
     }
 
+    @Test fun immediateMobileRedirectWaitsForVisibleCommit() {
+        // Delay only the notification from the real WebView. Never invent a trusted commit.
+        var pending: (() -> Unit)? = null
+        prepareFixture(
+            """<script>if (location.origin === '$home') location.replace('$mobile/')</script>
+               <title>Local fixture</title><p>Offline</p>""",
+        ) { url, commit ->
+            if (url == "$mobile/") pending = commit else commit()
+        }
+        rule.onNodeWithText("YouTube").performScrollTo().performClick()
+        waitFor("pending mobile commit") { pending != null && vm.uiState.value.activeTab.url == "$mobile/" }
+        rule.onNodeWithText(mobile).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        rule.runOnIdle {
+            assertNull(vm.uiState.value.activeTab.destination())
+            requireNotNull(pending).invoke()
+        }
+        waitFor("mobile identity only after visible commit") { vm.uiState.value.activeTab.destination() != null }
+        rule.onNodeWithContentDescription("Copy page link").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
     @Test fun typedMobileRootUsesOrdinaryNavigation() {
         prepareFixture("<title>Local fixture</title><p>Offline</p>")
         rule.onNode(hasSetTextAction()).performClick().performTextReplacement("$mobile/")
@@ -158,9 +185,24 @@ class BrowserRuntimeTest {
         rule.onNodeWithContentDescription("Back").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Forward").assertIsEnabled()
         rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        val field = rule.onNode(hasSetTextAction())
+        field.assertDoesNotExist()
+        rule.onNodeWithText(mobile).assertIsDisplayed().performClick()
+        field.assertIsFocused().assertTextContains("$mobile/")
+        waitFor("root address keyboard") { ime() }
+        field.performTextReplacement(draft)
         rule.onNodeWithText(mobile).assertIsDisplayed()
-        rule.onNode(hasSetTextAction()).assertIsDisplayed().assertTextContains("$mobile/")
-        Log.i("MyTubeRuntime", "Reproduced simultaneous origin and address on typed root")
+        rule.onNodeWithContentDescription("Cancel editing").performClick()
+        waitFor("root editor dismissed") { !ime() }
+        field.assertDoesNotExist()
+        rule.onNodeWithText(mobile).assertIsDisplayed().performClick()
+        field.performTextReplacement("$external/path")
+        field.performImeAction()
+        waitFor("typed external navigation") { page.url == "$external/path" && vm.uiState.value.activeTab.url == page.url }
+        rule.onNodeWithText(external).assertIsDisplayed()
+        field.assertTextContains("$external/path")
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        Log.i("MyTubeRuntime", "Verified one root address, edit, cancel and unbranded external navigation")
     }
 
     private fun ime() = activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime())

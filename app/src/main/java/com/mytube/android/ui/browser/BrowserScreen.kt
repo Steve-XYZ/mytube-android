@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Star
@@ -46,6 +48,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -275,11 +278,6 @@ fun BrowserScreen(
             }
         } else {
             if (!home) {
-                val origin = remember(activeTab.url) { pageOrigin(activeTab.url) }
-                if (origin != null) {
-                    OriginText(origin, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
-                        .padding(start = 16.dp, end = 12.dp, top = 4.dp))
-                }
                 BrowserToolbar(
                     draft = draft,
                     onSubmit = onSubmitAddress,
@@ -438,6 +436,18 @@ private fun BrowserToolbar(
     onForward: () -> Unit,
     onReload: () -> Unit,
 ) {
+    val origin = remember(activeTab.url) { pageOrigin(activeTab.url) }
+    var editingRoot by remember(activeTab.id, activeTab.url) { mutableStateOf(false) }
+    // At the site root the read-only origin already is the address. Show it once,
+    // without clipping. Always pin the real origin separately when input can differ.
+    val root = origin?.takeIf {
+        !editingRoot && draft.value == null && address == activeTab.url &&
+            (address == it || address == "$it/")
+    }
+    if (origin != null && root == null) {
+        OriginText(origin, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface)
+            .padding(start = 16.dp, end = 12.dp, top = 4.dp))
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -448,10 +458,11 @@ private fun BrowserToolbar(
         // Keep the editable value separate from the live origin pinned above this row.
         // A redirect can change toolbar type while the user is typing.
         var editingHere by remember(activeTab.id, activeTab.url) { mutableStateOf(false) }
-        if (draft.value != null && !editingHere) {
+        if (editingRoot || (draft.value != null && !editingHere)) {
             val focus = LocalFocusManager.current
             fun cancel() {
                 focus.clearFocus()
+                editingRoot = false
                 draft.value = null
             }
             BackHandler { cancel() }
@@ -467,6 +478,19 @@ private fun BrowserToolbar(
             }
             IconButton(enabled = activeTab.canGoForward, onClick = onForward) {
                 Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Forward")
+            }
+            if (root != null) {
+                OutlinedButton(
+                    onClick = { editingRoot = true },
+                    modifier = Modifier.weight(1f).semantics { contentDescription = "Edit address, $root" },
+                    shape = MaterialTheme.shapes.large,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                ) {
+                    OriginText(root, Modifier.weight(1f, fill = false))
+                    Icon(Icons.Default.Edit, null, Modifier.padding(start = 4.dp).size(16.dp))
+                }
+                ReloadAction(activeTab, onReload)
+                return@Row
             }
             AddressField(
                 address = draft.value?.text ?: address,
