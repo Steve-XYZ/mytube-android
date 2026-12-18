@@ -110,7 +110,7 @@ class DownloadWorker(
             progressJob.join()
 
             val published = withContext(Dispatchers.IO) {
-                publisher.publish(downloaded.file)
+                publisher.publish(downloaded.file, task.fileName)
             }
             val completed = repository.complete(
                 id = downloadId,

@@ -31,6 +31,7 @@ private val DarkColorScheme = darkColorScheme(
     background = Color(0xFF0E0D13),
     onBackground = Color(0xFFF8F7FB),
     surface = Color(0xFF1E1E25),
+    surfaceContainerLowest = Color(0xFF101015),
     onSurface = Color(0xFFF8F7FB),
     surfaceVariant = Color(0xFF31313B),
     onSurfaceVariant = Color(0xFFB6B4BD),
@@ -50,6 +51,7 @@ private val LightColorScheme = lightColorScheme(
     background = Color(0xFFF8F7FA),
     onBackground = Color(0xFF1D1B20),
     surface = Color.White,
+    surfaceContainerLowest = Color.White,
     onSurface = Color(0xFF1D1B20),
     surfaceVariant = Color(0xFFF0EDF3),
     onSurfaceVariant = Color(0xFF625D68),
@@ -82,7 +84,7 @@ fun MyTubeTheme(
             // even when the app switches theme independently of the device.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = colors.surface.toArgb()
+                window.navigationBarColor = colors.surfaceContainerLowest.toArgb()
             }
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !useDarkTheme

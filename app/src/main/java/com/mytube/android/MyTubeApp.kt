@@ -4,7 +4,6 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -12,28 +11,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -48,15 +29,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -72,12 +51,13 @@ import com.mytube.android.navigation.BrowserDestination
 import com.mytube.android.navigation.DownloadsDestination
 import com.mytube.android.navigation.LibraryDestination
 import com.mytube.android.navigation.SettingsDestination
-import com.mytube.android.navigation.topLevelDestinations
 import com.mytube.android.share.LinkClipboard
 import com.mytube.android.share.LinkHint
 import com.mytube.android.share.PasteResult
 import com.mytube.android.share.SharedDownloadRequest
 import com.mytube.android.ui.AppUiState
+import com.mytube.android.ui.browser.BrowserReview
+import com.mytube.android.ui.browser.BrowserTab
 import com.mytube.android.ui.browser.BrowserRoute
 import com.mytube.android.ui.browser.BrowserSession
 import com.mytube.android.ui.browser.BrowserViewModel
@@ -124,13 +104,14 @@ fun MyTubeApp(
             view.hasWindowFocus() && lifecycleOwner.lifecycle.currentState == Lifecycle.State.RESUMED
         }
     }
+    var review by remember { mutableStateOf<BrowserTab?>(null) }
     val focused = LocalWindowInfo.current.isWindowFocused
     var handledThrough by rememberSaveable { mutableLongStateOf(0) }
     var hint by remember { mutableStateOf<LinkHint?>(null) }
     // Respect opt-out immediately, even if the window resumes before DataStore finishes writing.
     var suggestionsBlocked by rememberSaveable { mutableStateOf(false) }
     val suggestionsEnabled by rememberUpdatedState(appUiState.suggestCopiedLinks && !suggestionsBlocked)
-    val checkClipboard = focused && suggestionsEnabled && sharedDownloadRequest == null
+    val checkClipboard = review == null && focused && suggestionsEnabled && sharedDownloadRequest == null
     // A paused composition may miss an entire stop/start pair. Observe resume directly.
     LifecycleResumeEffect(checkClipboard) {
         hint = if (checkClipboard && !suggestionsBlocked) {
@@ -223,11 +204,13 @@ fun MyTubeApp(
     LaunchedEffect(currentDestination) {
         if (currentDestination != DownloadsDestination) pasteError = null
         if (currentDestination != BrowserDestination) {
+            review = null
             browserSession.pauseAll()
         }
     }
     LaunchedEffect(sharedDownloadRequest?.id) {
         val request = sharedDownloadRequest ?: return@LaunchedEffect
+        review = null
         handledThrough = System.currentTimeMillis()
         pasteError = null
         if (request.url != null) {
@@ -260,7 +243,10 @@ fun MyTubeApp(
                     }
                     MyTubeNavigationBar(
                         currentDestination = currentDestination,
-                        onDestinationSelected = backStack::navigateTo,
+                        onDestinationSelected = {
+                            review = null
+                            backStack.navigateTo(it)
+                        },
                     )
                 }
             },
@@ -271,7 +257,11 @@ fun MyTubeApp(
                     .consumeWindowInsets(contentPadding)
                     .imePadding(),
             ) {
+                val reviewing = review?.takeIf {
+                    currentDestination == BrowserDestination && sharedDownloadRequest == null && fullscreenVideo == null
+                }
                 NavDisplay(
+                    modifier = if (reviewing != null) Modifier.clearAndSetSemantics {} else Modifier,
                     backStack = backStack,
                     onBack = { backStack.removeLastOrNull() },
                     entryProvider = { key ->
@@ -296,7 +286,14 @@ fun MyTubeApp(
                                             snackbarHostState.showSnackbar(message)
                                         }
                                     },
+                                    onReviewMedia = { tab ->
+                                        if (tab.detectedMedia != null && browserSession.reviewPage(tab) != null) {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            review = tab
+                                        }
+                                    },
                                     onDownloadRequested = { url ->
+                                        review = null
                                         downloadsViewModel.updateSourceUrl(url)
                                         backStack.navigateTo(DownloadsDestination)
                                     },
@@ -366,6 +363,26 @@ fun MyTubeApp(
                         }
                     },
                 )
+                if (reviewing != null) {
+                    BrowserReview(
+                        source = reviewing,
+                        session = browserSession,
+                        browser = browserViewModel,
+                        downloads = downloadsViewModel,
+                        defaultFormat = currentSettings.defaultDownloadFormat,
+                        onDismiss = { review = null },
+                        onQueued = { muted ->
+                            if (review === reviewing) {
+                                review = null
+                                coroutineScope.launch {
+                                    val message = if (muted) "Added to Downloads. Notifications are off."
+                                        else "Added to Downloads."
+                                    snackbarHostState.showSnackbar(message)
+                                }
+                            }
+                        },
+                    )
+                }
             }
         }
         fullscreenVideo?.let { videoView ->
@@ -373,66 +390,6 @@ fun MyTubeApp(
                 videoView = videoView,
                 onExit = browserSession::exitFullscreen,
             )
-        }
-    }
-}
-
-@Composable
-internal fun MyTubeNavigationBar(
-    currentDestination: AppDestination,
-    onDestinationSelected: (AppDestination) -> Unit,
-) {
-    BoxWithConstraints {
-        // Scale all labels together so the longest destination fits at large font sizes.
-        val labels = topLevelDestinations.map { stringResource(it.label) }
-        val style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium)
-        val measurer = rememberTextMeasurer()
-        val widest = labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }
-        val labelSize = with(LocalDensity.current) {
-            val available = (maxWidth / labels.size - 8.dp).toPx()
-            val scale = (available / widest).coerceIn(0f, 1f)
-            (style.fontSize.toPx() * scale).toSp()
-        }
-        val colors = MaterialTheme.colorScheme
-        Column(Modifier.background(colors.surface)) {
-            HorizontalDivider(color = colors.outlineVariant)
-            Row(
-                Modifier.fillMaxWidth().windowInsetsPadding(
-                    WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                ).selectableGroup(),
-            ) {
-                topLevelDestinations.forEachIndexed { index, destination ->
-                    val active = currentDestination == destination
-                    Column(
-                        modifier = Modifier.weight(1f).selectable(
-                            selected = active,
-                            role = Role.Tab,
-                            onClick = { onDestinationSelected(destination) },
-                        ).padding(top = 10.dp, bottom = 9.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier.width(64.dp).height(34.dp).then(
-                                if (active) Modifier.background(colors.secondaryContainer, CircleShape) else Modifier,
-                            ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = null,
-                                tint = if (active) colors.onSurface else colors.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            text = labels[index],
-                            maxLines = 1,
-                            color = if (active) colors.onSurface else colors.onSurfaceVariant,
-                            style = style.copy(fontSize = labelSize, lineHeight = 20.sp),
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
         }
     }
 }

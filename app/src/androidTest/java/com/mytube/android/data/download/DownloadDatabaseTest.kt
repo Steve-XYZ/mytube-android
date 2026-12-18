@@ -5,6 +5,14 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.mytube.android.data.browser.AppDatabase
+import com.mytube.android.data.settings.DataStoreSettingsRepository
+import com.mytube.android.download.DownloadQueueController
+import com.mytube.android.ui.downloads.DownloadsViewModel
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -40,6 +48,50 @@ class DownloadDatabaseTest {
     @After
     fun closeDatabase() {
         database.close()
+    }
+
+    @Test
+    fun browserConfirmationQueuesOnceWithoutReplacingTheDraft() = runBlocking {
+        // Real Room repository, deliberately no WorkManager job or media request.
+        val queue = object : DownloadQueueController {
+            override suspend fun enqueue(
+                sourceUrl: String,
+                formatPreset: DownloadFormatPreset,
+                refererUrl: String?,
+                fileName: String?,
+            ) = repository.create(sourceUrl, formatPreset, refererUrl, fileName)
+            override suspend fun pause(id: String) = repository.pause(id)
+            override suspend fun resume(id: String) = repository.resume(id)
+            override suspend fun cancel(id: String) = repository.cancel(id)
+            override suspend fun delete(id: String) = repository.delete(id)
+        }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vm = DownloadsViewModel(repository, queue, DataStoreSettingsRepository(context))
+        val draft = "https://example.invalid/unfinished"
+        val media = "https://example.invalid/fixture.mp4"
+        val first = CompletableDeferred<String?>()
+        val second = CompletableDeferred<String?>()
+        val duplicate = CompletableDeferred<String?>()
+        withContext(Dispatchers.Main) {
+            vm.updateSourceUrl(draft, 42)
+            vm.enqueueFromBrowser(media, DownloadFormatPreset.Video720p, "Local") { first.complete(it) }
+            vm.enqueueFromBrowser(media, DownloadFormatPreset.Video720p, "Local") { second.complete(it) }
+        }
+        withTimeout(10000) {
+            assertEquals(null, first.await())
+            assertTrue(second.await() != null)
+            val task = repository.observeDownloads().first().single()
+            assertEquals("Local", task.fileName)
+            assertTrue(repository.claimForRun(task.id, 1))
+            assertTrue(repository.pause(task.id))
+            withContext(Dispatchers.Main) {
+                vm.enqueueFromBrowser(media, DownloadFormatPreset.Video720p, "Other") { duplicate.complete(it) }
+            }
+            assertTrue(duplicate.await()!!.contains("already"))
+            assertEquals(1, repository.observeDownloads().first().size)
+            val retained = vm.uiState.first { it.sharedRequestId == 42L }
+            assertEquals(draft, retained.sourceUrl)
+        }
     }
 
     @Test
@@ -96,6 +148,30 @@ class DownloadDatabaseTest {
         assertEquals(DownloadState.Cancelled, repository.get(task.id)?.state)
         assertTrue(repository.delete(task.id))
         assertEquals(null, repository.get(task.id))
+    }
+
+    @Test
+    fun requestedNameSurvivesPauseAndRetryUntilTheProviderAssignsTheFinalName() = runTest {
+        val id = repository.create(
+            sourceUrl = "https://example.invalid/fixture",
+            formatPreset = DownloadFormatPreset.Video720p,
+            refererUrl = null,
+            fileName = "Local clip",
+        ).id
+        assertTrue(repository.pause(id))
+        assertTrue(repository.resume(id))
+        assertTrue(repository.claimForRun(id, maxConcurrent = 2))
+        repository.updateTitle(id, "Original title")
+        assertTrue(repository.fail(id, "Test failure"))
+        assertTrue(repository.resume(id))
+        val restored = RoomDownloadRepository(database, database.downloadDao())
+        assertEquals("Local clip", restored.getQueued().single().fileName)
+        assertTrue(restored.claimForRun(id, maxConcurrent = 2))
+        assertTrue(restored.complete(id, "content://downloads/1", "video/mp4", "Local clip (1).mp4"))
+        assertEquals("Local clip (1).mp4", restored.get(id)?.fileName)
+        assertEquals("Original title", restored.get(id)?.title)
+        assertFalse(restored.resume(id))
+        assertTrue(restored.getQueued().isEmpty())
     }
 
     @Test

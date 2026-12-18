@@ -2,6 +2,7 @@ package com.mytube.android.data.download
 
 import androidx.room.withTransaction
 import com.mytube.android.data.browser.AppDatabase
+import com.mytube.android.download.isValidDownloadName
 import java.net.URI
 import java.util.UUID
 import kotlinx.coroutines.flow.Flow
@@ -22,13 +23,18 @@ class RoomDownloadRepository(
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
+        fileName: String?,
     ): DownloadTask {
+        require(fileName == null || isValidDownloadName(fileName))
         val timestamp = now()
         val task = DownloadTask(
             id = newId(),
             sourceUrl = sourceUrl,
             refererUrl = refererUrl,
             title = initialTitle(sourceUrl),
+            // Keep the optional base name through pause, retry and process restart.
+            // markCompleted replaces it with the actual name assigned by storage.
+            fileName = fileName,
             formatPreset = formatPreset,
             state = DownloadState.Queued,
             createdAt = timestamp,

@@ -136,6 +136,7 @@ class BrowserRuntimeTest {
         rule.onNodeWithText("Local fixture").performScrollTo().performClick()
         waitFor("reattached original tab") { findWebView(activity.window.decorView) === page }
         rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
         rule.onNodeWithContentDescription("Home").performClick()
         rule.onNodeWithContentDescription("Return to page").performClick()
         rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
@@ -160,42 +161,112 @@ class BrowserRuntimeTest {
             requireNotNull(pending).invoke()
         }
         waitFor("mobile identity only after visible commit") { vm.uiState.value.activeTab.destination() != null }
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
         rule.onNodeWithContentDescription("Copy page link").assertIsDisplayed()
         rule.onNode(hasSetTextAction()).assertDoesNotExist()
     }
 
-    @Test fun typedMobileRootUsesOrdinaryNavigation() {
+    @Test fun typedMobileRootMatchesHomeAndRetainsForwardHistory() {
         prepareFixture("<title>Local fixture</title><p>Offline</p>")
-        rule.onNode(hasSetTextAction()).performClick().performTextReplacement("$mobile/")
-        rule.onNode(hasSetTextAction()).performImeAction()
-        waitFor("typed mobile root") {
+        val field = rule.onNode(hasSetTextAction())
+        field.performClick().performTextReplacement("$mobile/")
+        field.performImeAction()
+        waitFor("explicit mobile site") { vm.uiState.value.activeTab.destination()?.name == "YouTube" }
+        field.assertDoesNotExist()
+        rule.runOnIdle { page.loadUrl("$mobile/watch?v=local") }
+        waitFor("offline watch page") {
             val tab = vm.uiState.value.activeTab
-            page.url == "$mobile/" && tab.url == page.url && !tab.isLoading && tab.homeLink == null
+            tab.detectedMedia != null && tab.canGoBack && !tab.isLoading
         }
-        rule.runOnIdle { page.loadUrl("$mobile/watch") }
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitFor("compact root after Back") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$mobile/" && !tab.canGoBack && tab.canGoForward && tab.destination() != null
+        }
+        field.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Download detected media").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("Forward").assertIsEnabled().performClick()
+        waitFor("compact forward to watch") { vm.uiState.value.activeTab.detectedMedia != null }
+        rule.onNodeWithContentDescription("Edit address, $mobile").performClick()
+        field.assertIsFocused().assertTextContains("$mobile/watch?v=local")
+    }
+
+    @Test fun watchReviewIsLocalDismissibleAndBoundToTheCurrentPage() {
+        launchFixture("<title>Offline exercise</title><p>Offline</p>")
+        val repo = (activity.application as MyTubeApplication).container.downloadRepository
+        val original = runBlocking { repo.observeDownloads().first() }
+        rule.runOnIdle { page.evaluateJavascript("location.replace('$mobile/watch?v=local')", null) }
+        waitFor("mobile watch entry") {
+            val tab = vm.uiState.value.activeTab
+            tab.committedOrigin == mobile && tab.detectedMedia != null && !tab.isLoading
+        }
+        val review = rule.onNodeWithContentDescription("Download detected media")
+        val close = rule.onNodeWithContentDescription("Close download options")
+        review.performClick()
+        close.assertIsDisplayed()
+        rule.onNodeWithText("Audio (MP3)").performScrollTo().performClick()
+        rule.onNodeWithText("Download Audio").assertIsDisplayed()
+        rule.onNodeWithText("Rename file").performClick()
+        val name = rule.onNode(hasSetTextAction())
+        name.performTextReplacement("../invalid")
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+        name.performTextReplacement("Offline sample")
+        rule.onNodeWithText("Save").assertIsEnabled().performClick()
+        waitFor("rename keyboard dismissed") { !ime() }
+        rule.onNodeWithText("Offline sample").performScrollTo().assertIsDisplayed()
+        back()
+        close.assertDoesNotExist()
+        rule.runOnIdle { assertSame(page, findWebView(activity.window.decorView)) }
+        review.performClick()
+        close.performClick()
+        review.performClick()
+        rule.runOnIdle { page.evaluateJavascript("history.pushState({}, '', '/watch?v=next')", null) }
+        waitFor("changed media closes review") { vm.uiState.value.activeTab.url == "$mobile/watch?v=next" }
+        close.assertDoesNotExist()
+        review.performClick()
+        rule.onNode(hasText("Downloads") and hasClickAction()).performClick()
+        close.assertDoesNotExist()
+        rule.onNode(hasText("Browser") and hasClickAction()).performClick()
+        waitFor("return to unchanged tab after dismiss") { findWebView(activity.window.decorView) === page }
+        close.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        assertEquals(original, runBlocking { repo.observeDownloads().first() })
+    }
+
+    @Test fun typedLookalikeKeepsOrdinaryNavigation() {
+        prepareFixture("<title>Local fixture</title><p>Offline</p>")
+        rule.onNode(hasSetTextAction()).performClick().performTextReplacement("$external/")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        waitFor("typed lookalike root") {
+            val tab = vm.uiState.value.activeTab
+            page.url == "$external/" && tab.url == page.url && !tab.isLoading && tab.homeLink == null
+        }
+        rule.runOnIdle { page.loadUrl("$external/watch") }
         waitFor("second offline page") {
             val tab = vm.uiState.value.activeTab
-            tab.url == "$mobile/watch" && !tab.isLoading && tab.canGoBack
+            tab.url == "$external/watch" && !tab.isLoading && tab.canGoBack
         }
         rule.onNodeWithContentDescription("Back").performClick()
         waitFor("root with forward history") {
             val tab = vm.uiState.value.activeTab
-            tab.url == "$mobile/" && !tab.canGoBack && tab.canGoForward
+            tab.url == "$external/" && !tab.canGoBack && tab.canGoForward
         }
         rule.onNodeWithContentDescription("Back").assertIsNotEnabled()
         rule.onNodeWithContentDescription("Forward").assertIsEnabled()
         rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
         val field = rule.onNode(hasSetTextAction())
         field.assertDoesNotExist()
-        rule.onNodeWithText(mobile).assertIsDisplayed().performClick()
-        field.assertIsFocused().assertTextContains("$mobile/")
+        rule.onNodeWithText(external).assertIsDisplayed().performClick()
+        field.assertIsFocused().assertTextContains("$external/")
         waitFor("root address keyboard") { ime() }
         field.performTextReplacement(draft)
-        rule.onNodeWithText(mobile).assertIsDisplayed()
+        rule.onNodeWithText(external).assertIsDisplayed()
         rule.onNodeWithContentDescription("Cancel editing").performClick()
         waitFor("root editor dismissed") { !ime() }
         field.assertDoesNotExist()
-        rule.onNodeWithText(mobile).assertIsDisplayed().performClick()
+        rule.onNodeWithText(external).assertIsDisplayed().performClick()
         field.performTextReplacement("$external/path")
         field.performImeAction()
         waitFor("typed external navigation") { page.url == "$external/path" && vm.uiState.value.activeTab.url == page.url }

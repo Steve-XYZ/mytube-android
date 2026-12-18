@@ -36,7 +36,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -93,6 +92,7 @@ fun BrowserRoute(
     imageGalleryEnabled: Boolean,
     onMessage: (String) -> Unit,
     onDownloadRequested: (String) -> Unit,
+    onReviewMedia: (BrowserTab) -> Unit,
     onImageDownloadRequested: (DetectedPageImage, String) -> Unit,
     onLinkCopied: () -> Unit,
     onPaste: () -> Unit,
@@ -192,9 +192,7 @@ fun BrowserRoute(
             }
         },
         onToggleBookmark = viewModel::toggleBookmark,
-        onDownloadDetectedMedia = {
-            activeTab.detectedMedia?.url?.let(onDownloadRequested)
-        },
+        onDownloadDetectedMedia = { onReviewMedia(activeTab) },
         imageGalleryEnabled = imageGalleryEnabled,
         onScanPageImages = {
             val (tabId, pageUrl) = viewModel.startImageScan() ?: return@BrowserScreen
@@ -272,6 +270,9 @@ fun BrowserScreen(
                     onDownload = onDownloadDetectedMedia,
                     onBookmark = onToggleBookmark,
                     onScan = onScanPageImages.takeIf { imageGalleryEnabled },
+                    onAddTab = onAddTab,
+                    canAddTab = uiState.tabs.size < BrowserViewModel.MaxTabs,
+                    onCloseTab = { onCloseTab(activeTab.id) },
                 ) {
                     TabRow(uiState, onSelectTab, onCloseTab, onAddTab)
                 }
@@ -297,32 +298,10 @@ fun BrowserScreen(
                     }
                 }
                 if (!home) {
-                    IconButton(onClick = onToggleBookmark) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = if (isBookmarked) "Remove bookmark" else "Add bookmark",
-                            tint = if (isBookmarked) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                        )
-                    }
-                    if (imageGalleryEnabled) {
-                        IconButton(onClick = onScanPageImages) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_images),
-                                contentDescription = "Scan page images",
-                            )
-                        }
-                    }
+                    BookmarkAction(isBookmarked, onToggleBookmark)
+                    if (imageGalleryEnabled) GalleryAction(onScanPageImages)
                     if (activeTab.detectedMedia != null) {
-                        FilledIconButton(onClick = onDownloadDetectedMedia) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_download),
-                                contentDescription = "Download detected media",
-                            )
-                        }
+                        SiteDownloadAction(onDownloadDetectedMedia)
                     }
                 }
             }

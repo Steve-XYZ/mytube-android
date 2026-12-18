@@ -129,6 +129,7 @@ private class StubDownloadRepository(
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
+        fileName: String?,
     ): DownloadTask = error("Not used")
     override suspend fun claimForRun(id: String, maxConcurrent: Int) = false
     override suspend fun updateTitle(id: String, title: String) = Unit

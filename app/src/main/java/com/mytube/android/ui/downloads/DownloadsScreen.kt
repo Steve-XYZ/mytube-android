@@ -1,11 +1,6 @@
 package com.mytube.android.ui.downloads
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import android.text.format.DateUtils
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -67,7 +62,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -90,7 +84,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
@@ -111,28 +104,11 @@ fun DownloadsRoute(
     onMessage: (String) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    var pendingEnqueue by remember {
-        mutableStateOf<Pair<String, DownloadFormatPreset>?>(null)
-    }
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions(),
-    ) { results ->
-        val request = pendingEnqueue
-        pendingEnqueue = null
-        if (request == null) return@rememberLauncherForActivityResult
-        val storageGranted = Build.VERSION.SDK_INT > Build.VERSION_CODES.P ||
-            results[Manifest.permission.WRITE_EXTERNAL_STORAGE] != false
-        if (storageGranted) {
-            viewModel.enqueue(request.first, request.second)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                results[Manifest.permission.POST_NOTIFICATIONS] == false
-            ) {
-                onMessage("Download started. Progress notifications are disabled.")
-            }
-        } else {
-            onMessage("Storage permission is required on this Android version.")
-        }
+    val requestDownload = downloadPermissionGate<Pair<String, DownloadFormatPreset>>(
+        onDenied = { onMessage("Storage permission is required on this Android version.") },
+    ) { request, notificationsDisabled ->
+        viewModel.enqueue(request.first, request.second)
+        if (notificationsDisabled) onMessage("Progress notifications are disabled.")
     }
 
     LaunchedEffect(viewModel) {
@@ -149,32 +125,7 @@ fun DownloadsRoute(
             viewModel.updateSourceUrl(it)
         },
         onFormatSelected = viewModel::selectFormat,
-        onEnqueue = {
-            val requiredPermissions = buildList {
-                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.POST_NOTIFICATIONS,
-                    ) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }
-            if (requiredPermissions.isEmpty()) {
-                viewModel.enqueue()
-            } else {
-                pendingEnqueue = uiState.sourceUrl to uiState.formatPreset
-                permissionLauncher.launch(requiredPermissions.toTypedArray())
-            }
-        },
+        onEnqueue = { requestDownload(uiState.sourceUrl to uiState.formatPreset) },
         onPause = viewModel::pause,
         onResume = viewModel::resume,
         onCancel = viewModel::cancel,
@@ -618,7 +569,7 @@ private fun FormatPicker(
 @Composable
 private fun AddDownloadButton(submitting: Boolean, onEnqueue: () -> Unit) {
     val gradient = Brush.horizontalGradient(
-        listOf(Color(0xFFAE398B), Color(0xFFCB2D55), Color(0xFFFA534D)),
+        listOf(Color(0xFFAE398B), Color(0xFFCB2D55), Color(0xFFD62A32)),
     )
     Row(
         modifier = Modifier.fillMaxWidth().clickable(enabled = !submitting, role = Role.Button, onClick = onEnqueue)

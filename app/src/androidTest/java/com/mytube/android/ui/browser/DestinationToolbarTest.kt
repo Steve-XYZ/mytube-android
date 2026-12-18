@@ -68,6 +68,7 @@ class DestinationToolbarTest {
         }
         val field = rule.onNode(hasSetTextAction())
         field.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
         for (label in listOf("Copy page link", "Download detected media")) {
             rule.onNodeWithContentDescription(label)
                 .assertIsDisplayed()
