@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -141,28 +142,34 @@ internal fun BrowserDownloadSheet(
             shape = shape,
             color = colors.surface,
         ) {
-            // Keep the confirmation within reach in portrait. In landscape or large type,
-            // let the entire panel scroll to avoid trapping any controls outside the viewport.
-            Column(Modifier.background(gradient).then(if (short) Modifier.verticalScroll(scroll) else Modifier)) {
-                SheetHeader(heading, !submitting, onDismiss)
+            // Pin the action and its feedback even when an error changes the sheet height.
+            // In split screen the keyboard may leave less room than the footer itself.
+            val pinFooter = sheetHeight >= 260.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+            Column(Modifier.background(gradient).then(if (pinFooter) Modifier else Modifier.verticalScroll(scroll))) {
+                if (!short) SheetHeader(heading, !submitting, onDismiss)
                 Column(
-                    Modifier.padding(horizontal = 16.dp).then(
-                        if (short) Modifier else Modifier.weight(1f, fill = false).verticalScroll(scroll),
-                    ),
+                    if (pinFooter) Modifier.weight(1f, fill = false).verticalScroll(scroll) else Modifier,
                 ) {
-                    MediaSummary(url, title, thumbnail, audio)
-                    FormatTabs(audio, !submitting) { select(if (it) DownloadFormatPreset.AudioMp3 else video) }
-                    Column(Modifier.panel().selectableGroup()) {
-                        DownloadFormatPreset.entries.forEach { preset ->
-                            if (preset.userSelectable && (preset != DownloadFormatPreset.BestVideo || showBest)) {
-                                FormatRow(preset, preset == format, preset == preferred, !submitting) {
-                                    select(preset)
+                    if (short) SheetHeader(heading, !submitting, onDismiss)
+                    Column(Modifier.padding(horizontal = 16.dp)) {
+                        MediaSummary(url, title, thumbnail, audio)
+                        FormatTabs(audio, !submitting) { select(if (it) DownloadFormatPreset.AudioMp3 else video) }
+                        Column(Modifier.panel().selectableGroup()) {
+                            DownloadFormatPreset.entries.forEach { preset ->
+                                if (preset.userSelectable && (preset != DownloadFormatPreset.BestVideo || showBest)) {
+                                    FormatRow(preset, preset == format, preset == preferred, !submitting) {
+                                        select(preset)
+                                    }
                                 }
                             }
                         }
+                        Spacer(Modifier.size(8.dp))
+                        DestinationSummary(fileName)
+                        Spacer(Modifier.size(6.dp))
                     }
-                    Spacer(Modifier.size(8.dp))
-                    DestinationSummary(fileName)
+                }
+                if (short && pinFooter) {
+                    androidx.compose.material3.HorizontalDivider(color = colors.outline.copy(alpha = 0.25f))
                     Spacer(Modifier.size(6.dp))
                 }
                 Column(Modifier.padding(horizontal = 16.dp)) {
@@ -172,11 +179,15 @@ internal fun BrowserDownloadSheet(
                     }
                     ConfirmDownload(format, submitting) { onConfirm(format, fileName) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        TextButton(onClick = { advanced = true }, enabled = !submitting, modifier = Modifier.weight(1f)) {
-                            Text("Advanced options", color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                        TextButton(onClick = { advanced = true }, enabled = !submitting, modifier = Modifier.weight(1.3f),
+                            contentPadding = PaddingValues(horizontal = 2.dp)) {
+                            Text("Advanced options", color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                                fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
                         }
-                        TextButton(onClick = { renaming = true }, enabled = !submitting, modifier = Modifier.weight(1f)) {
-                            Text("Rename file", color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
+                        TextButton(onClick = { renaming = true }, enabled = !submitting, modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 2.dp)) {
+                            Text("Rename file", color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
+                                fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
                         }
                     }
                 }

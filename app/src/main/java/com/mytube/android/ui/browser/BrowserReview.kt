@@ -1,6 +1,5 @@
 package com.mytube.android.ui.browser
 
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
 import androidx.compose.runtime.Composable
@@ -10,7 +9,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.ui.downloads.BrowserDownloadSheet
@@ -49,9 +51,15 @@ internal fun BrowserReview(
     // Only a confirmed site and its own media page can supply a preview. No new network
     // request, DOM access or disk cache. Direct resources can have a different host.
     val samePage = media.url == source.url && source.destination() != null
-    val preview = remember(source) {
-        if (!samePage || page.width <= 0 || page.height <= 0) null else runCatching {
-            val image = Bitmap.createBitmap(240, 135, Bitmap.Config.ARGB_8888)
+    var preview by remember(source) { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(source, page) {
+        if (!samePage) return@LaunchedEffect
+        // Let the sheet render before sampling the visible page, then recheck its identity.
+        withFrameNanos { }
+        if (!matches(browser.uiState.value) || session.reviewPage(source) !== page ||
+            page.width <= 0 || page.height <= 0) return@LaunchedEffect
+        preview = runCatching {
+            val image = createBitmap(240, 135)
             val canvas = Canvas(image)
             val scale = 240f / page.width
             canvas.scale(scale, scale)

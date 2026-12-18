@@ -220,6 +220,9 @@ class BrowserRuntimeTest {
         close.assertDoesNotExist()
         rule.runOnIdle { assertSame(page, findWebView(activity.window.decorView)) }
         review.performClick()
+        rule.onNodeWithText("Advanced options").performClick()
+        rule.onNodeWithText("Use best video").performClick()
+        rule.onNodeWithText("Download Video · Best").assertIsDisplayed()
         close.performClick()
         review.performClick()
         rule.runOnIdle { page.evaluateJavascript("history.pushState({}, '', '/watch?v=next')", null) }

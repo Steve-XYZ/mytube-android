@@ -120,7 +120,7 @@ internal fun DestinationToolbar(
         else -> tab.title
     }
     val regular = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, fontWeight = FontWeight.Normal)
-    val condensed = regular.copy(textGeometricTransform = TextGeometricTransform(scaleX = 0.86f))
+    val condensed = regular.copy(textGeometricTransform = TextGeometricTransform(scaleX = 0.82f))
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val (regularWidth, condensedWidth) = remember(origin, regular, measurer, density) {
@@ -242,7 +242,9 @@ internal fun DestinationToolbar(
                 }
             }
             if (editing) {
-                DestinationEditor(draft, address) { if (onSubmit(it)) collapse() }
+                DestinationEditor(
+                    draft, address, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                ) { if (onSubmit(it)) collapse() }
             }
             if (expanded) {
                 tabs()
@@ -337,7 +339,7 @@ internal fun OriginText(origin: String, modifier: Modifier = Modifier) {
 internal fun DestinationEditor(
     draft: AddressDraft,
     address: String,
-    modifier: Modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+    modifier: Modifier = Modifier,
     onSubmit: (String) -> Unit,
 ) {
     // Selection and IME events alone must never pin an old URL across a redirect.
