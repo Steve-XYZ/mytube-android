@@ -19,11 +19,17 @@ class MediaStorePublisher(
 ) {
     private val resolver = context.applicationContext.contentResolver
 
-    fun publish(file: File): PublishedMedia {
+    fun publish(file: File): PublishedMedia = publish(file, null)
+
+    fun publish(file: File, requestedName: String?): PublishedMedia {
+        val displayName = publicationName(file, requestedName)
         val mimeType = mimeTypeFor(file.extension)
         val collection = collectionFor(mimeType)
+        val legacyFile = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            legacyDestination(displayName)
+        } else null
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, legacyFile?.name ?: displayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(
@@ -32,11 +38,16 @@ class MediaStorePublisher(
                 )
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             } else {
-                put(MediaStore.MediaColumns.DATA, legacyDestination(file.name).absolutePath)
+                put(MediaStore.MediaColumns.DATA, requireNotNull(legacyFile).absolutePath)
             }
         }
-        val uri = checkNotNull(resolver.insert(collection, values)) {
-            "Unable to create the destination file"
+        val uri = try {
+            checkNotNull(resolver.insert(collection, values)) {
+                "Unable to create the destination file"
+            }
+        } catch (error: Throwable) {
+            legacyFile?.delete()
+            throw error
         }
 
         try {
@@ -61,7 +72,14 @@ class MediaStorePublisher(
         return PublishedMedia(
             uri = uri,
             mimeType = mimeType,
-            fileName = file.name,
+            fileName = legacyFile?.name ?: if (requestedName == null) displayName else {
+                // The provider may have appended a duplicate-name suffix. A metadata
+                // lookup failure must not discard a successfully published download.
+                runCatching {
+                    resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                }.getOrNull() ?: displayName
+            },
         )
     }
 
@@ -75,21 +93,9 @@ class MediaStorePublisher(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             "MyTube",
         )
-        check(directory.exists() || directory.mkdirs()) {
-            "Unable to create the MyTube downloads directory"
-        }
-
-        val requested = File(directory, fileName)
-        if (!requested.exists()) return requested
-        val stem = requested.nameWithoutExtension
-        val extension = requested.extension.takeIf(String::isNotBlank)?.let { ".$it" }.orEmpty()
-        var suffix = 2
-        var candidate: File
-        do {
-            candidate = File(directory, "$stem ($suffix)$extension")
-            suffix += 1
-        } while (candidate.exists())
-        return candidate
+        directory.mkdirs()
+        check(directory.isDirectory) { "Unable to create the MyTube downloads directory" }
+        return reserveLegacyFile(directory, fileName)
     }
 
     private fun collectionFor(mimeType: String): Uri =

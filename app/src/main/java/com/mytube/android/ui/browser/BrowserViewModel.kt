@@ -96,13 +96,16 @@ class BrowserViewModel(
     }
 
     fun openHomeLink(url: String): Boolean =
-        startingPoints.any { it.url == url } && navigate(url, homeLink = url)
+        startingPoints.any { it.url == url } && requestNavigation(url)
 
-    fun requestNavigation(value: String = mutableUiState.value.address): Boolean =
-        navigate(value, homeLink = null)
-
-    private fun navigate(value: String, homeLink: String?): Boolean {
+    fun requestNavigation(value: String = mutableUiState.value.address): Boolean {
         val url = BrowserAddress.normalize(value) ?: return false
+        // An explicit address or Library link can enter the same site as a Home shortcut.
+        // Never derive this from a title, resource callback, or unsolicited redirect.
+        val origin = pageOrigin(url)
+        val homeLink = startingPoints.firstOrNull {
+            origin == it.url || origin in it.alternateOrigins
+        }?.url
         onRendererRecovered(mutableUiState.value.activeTabId)
         mutableUiState.update { state ->
             state.copy(

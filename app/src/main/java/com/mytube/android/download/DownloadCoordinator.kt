@@ -16,6 +16,7 @@ interface DownloadQueueController {
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
+        fileName: String? = null,
     ): DownloadTask
     suspend fun pause(id: String): Boolean
     suspend fun resume(id: String): Boolean
@@ -33,8 +34,9 @@ class DownloadCoordinator(
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
+        fileName: String?,
     ): DownloadTask {
-        val task = repository.create(sourceUrl, formatPreset, refererUrl)
+        val task = repository.create(sourceUrl, formatPreset, refererUrl, fileName)
         schedule(task.id, ExistingWorkPolicy.KEEP)
         return task
     }

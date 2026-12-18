@@ -10,11 +10,13 @@ import com.mytube.android.data.download.isTerminal
 import com.mytube.android.data.settings.SettingsRepository
 import com.mytube.android.download.DownloadQueueController
 import com.mytube.android.download.DownloadSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -139,6 +141,46 @@ class DownloadsViewModel(
                 messageChannel.send("The download could not be queued.")
             }
             inputState.update { it.copy(isSubmitting = false) }
+        }
+    }
+
+    // Browser review is independent of Quick Add, including a pending Share or image draft.
+    // Read the current queue only on confirmation. uiState can be stale while offscreen.
+    internal fun enqueueFromBrowser(
+        source: String,
+        format: DownloadFormatPreset,
+        fileName: String?,
+        onResult: (String?) -> Unit,
+    ) {
+        val url = DownloadSource.normalize(source)
+        if (url == null || !format.userSelectable) {
+            onResult("This link or format is unavailable.")
+            return
+        }
+        val input = inputState.value
+        if (input.isSubmitting || !inputState.compareAndSet(input, input.copy(isSubmitting = true))) {
+            onResult("Another download is being added. Try again.")
+            return
+        }
+        viewModelScope.launch {
+            val error = try {
+                val duplicate = repository.observeDownloads().first().any {
+                    !it.state.isTerminal && it.sourceUrl == url && it.formatPreset == format
+                }
+                if (duplicate) {
+                    "This format is already in Downloads."
+                } else {
+                    coordinator.enqueue(url, format, null, fileName)
+                    null
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                "Couldn't add this download. Try again."
+            } finally {
+                inputState.update { it.copy(isSubmitting = false) }
+            }
+            onResult(error)
         }
     }
 

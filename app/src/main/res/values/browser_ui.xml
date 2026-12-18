@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="browser_paste_link">Paste media link</string>
+    <string name="browser_voice">Voice search</string>
+    <string name="browser_voice_unavailable">Voice search unavailable. Type your search instead.</string>
+    <string name="browser_voice_empty">No speech recognized. Try again or type a search.</string>
+    <plurals name="browser_open_tabs">
+        <item quantity="one">Show %d open tab</item>
+        <item quantity="other">Show %d open tabs</item>
+    </plurals>
+</resources>

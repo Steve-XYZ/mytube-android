@@ -68,9 +68,9 @@ internal fun buildImageGalleryHtml(images: List<DetectedPageImage>): String {
         <style>
         *{box-sizing:border-box}body{margin:0;padding:8px;background:transparent;font:13px sans-serif}
         main{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-        a{display:block;position:relative;height:160px;border-radius:14px;overflow:hidden;background:#222;text-decoration:none}
+        a{display:block;position:relative;height:160px;border-radius:14px;overflow:hidden;background:#222;color:white;text-decoration:none}
         img{width:100%;height:100%;object-fit:cover}span{position:absolute;left:0;right:0;bottom:0;padding:18px 8px 7px;color:white;
-        background:linear-gradient(transparent,rgba(0,0,0,.78));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        background:linear-gradient(transparent,rgba(0,0,0,.62) 18px,rgba(0,0,0,.8));white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
         </style></head><body><main>$cards</main></body></html>
     """.trimIndent()
 }

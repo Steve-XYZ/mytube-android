@@ -94,6 +94,9 @@ class BrowserSession(
         return true
     }
 
+    internal fun reviewPage(tab: BrowserTab): WebView? =
+        webViews[tab.id]?.takeIf { it.isAttachedToWindow && it.url == tab.url && tab.url != null }
+
     internal fun copyCurrentLink(tab: BrowserTab): Boolean {
         val url = webViews[tab.id]?.url ?: return false
         if (url != tab.url || tab.destination() == null) return false

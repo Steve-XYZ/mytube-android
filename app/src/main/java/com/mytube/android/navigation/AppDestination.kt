@@ -2,9 +2,8 @@ package com.mytube.android.navigation
 
 import androidx.annotation.StringRes
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
@@ -33,13 +32,13 @@ data object DownloadsDestination : AppDestination {
 data object LibraryDestination : AppDestination {
     override val label = R.string.nav_library
     override val icon: ImageVector
-        @Composable get() = Icons.AutoMirrored.Filled.List
+        @Composable get() = ImageVector.vectorResource(R.drawable.ic_library)
 }
 
 data object SettingsDestination : AppDestination {
     override val label = R.string.nav_settings
     override val icon: ImageVector
-        @Composable get() = Icons.Filled.Settings
+        @Composable get() = Icons.Outlined.Settings
 }
 
 val topLevelDestinations = listOf(

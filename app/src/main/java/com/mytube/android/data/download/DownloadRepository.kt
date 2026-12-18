@@ -10,6 +10,7 @@ interface DownloadRepository {
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
+        fileName: String? = null,
     ): DownloadTask
     suspend fun claimForRun(id: String, maxConcurrent: Int): Boolean
     suspend fun updateTitle(id: String, title: String)

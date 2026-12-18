@@ -84,7 +84,12 @@ jobs:
           adb shell dumpsys power | grep -m1 mWakefulness
           adb shell dumpsys window | grep -m1 mCurrentFocus || true
           pkg=com.mytube.android
-          suite="$pkg.ui.browser.BrowserRuntimeTest,$pkg.ui.browser.DestinationToolbarTest,$pkg.share.LinkClipboardAccessTest,$pkg.data.download.DownloadDatabaseTest"
+          suite="$pkg.ui.browser.BrowserRuntimeTest,$pkg.ui.browser.DestinationToolbarTest"
+          suite+=",$pkg.ui.browser.HomeControlsTest,$pkg.ui.browser.BrowserContextualDownloadTest"
+          suite+=",$pkg.share.LinkClipboardAccessTest,$pkg.share.ShareTargetManifestTest"
+          suite+=",$pkg.data.download.DownloadDatabaseTest,$pkg.download.MediaStorePublisherTest"
+          suite+=",$pkg.ui.downloads.DownloadsScreenTest,$pkg.ui.library.LibraryScreenTest"
+          suite+=",$pkg.data.settings.DataStoreSettingsRepositoryTest"
           adb shell am instrument -w -e ephemeral true -e class "$suite" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
           if adb shell pm path com.google.android.marvin.talkback | grep -q package; then
             adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService

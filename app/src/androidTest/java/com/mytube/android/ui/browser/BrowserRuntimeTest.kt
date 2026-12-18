@@ -5,6 +5,8 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.UiAutomation
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -31,6 +33,8 @@ import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mytube.android.MainActivity
 import com.mytube.android.MyTubeApplication
+import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.ui.theme.ThemeMode
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -73,7 +77,10 @@ class BrowserRuntimeTest {
         return null
     }
 
-    private fun launchFixture(html: String) {
+    private fun prepareFixture(
+        html: String,
+        onVisible: (String, () -> Unit) -> Unit = { _, commit -> commit() },
+    ) {
         disposableOnly()
         waitFor("active browser window") { activity.hasWindowFocus() }
         // Materialize an empty tab first so the fixture is installed before tapping the real tile.
@@ -91,16 +98,185 @@ class BrowserRuntimeTest {
                     client.shouldOverrideUrlLoading(view, request)
                 override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) =
                     client.onPageStarted(view, url, icon)
-                override fun onPageCommitVisible(view: WebView, url: String) = client.onPageCommitVisible(view, url)
+                override fun onPageCommitVisible(view: WebView, url: String) {
+                    onVisible(url) { client.onPageCommitVisible(view, url) }
+                }
                 override fun onPageFinished(view: WebView, url: String) = client.onPageFinished(view, url)
                 override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) =
                     client.doUpdateVisitedHistory(view, url, reload)
             }
             vm.showHome()
         }
+    }
+
+    private fun launchFixture(html: String) {
+        prepareFixture(html)
         rule.onNodeWithText("YouTube").performScrollTo().performClick()
         waitFor("Home destination commit") { page.url == "$home/" && vm.uiState.value.activeTab.destination() != null }
         rule.onNodeWithContentDescription("Edit address, $home").assertIsDisplayed()
+    }
+
+    @Test fun homeMobileRedirectAndTabReturnKeepCompactControls() {
+        launchFixture("<title>Local fixture</title><p>Offline</p>")
+        rule.runOnIdle { page.evaluateJavascript("location.replace('/first')", null) }
+        waitFor("same-origin redirect") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$home/first" && !tab.isLoading && tab.destination() != null
+        }
+        rule.runOnIdle { page.evaluateJavascript("location.replace('$mobile/')", null) }
+        waitFor("mobile root after redirect") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$mobile/" && !tab.isLoading && tab.destination() != null
+        }
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("New tab").performClick()
+        waitFor("blank second tab") { vm.uiState.value.activeTab.url == null }
+        rule.onNodeWithText("Local fixture").performScrollTo().performClick()
+        waitFor("reattached original tab") { findWebView(activity.window.decorView) === page }
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("Home").performClick()
+        rule.onNodeWithContentDescription("Return to page").performClick()
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test fun immediateMobileRedirectWaitsForVisibleCommit() {
+        // Delay only the notification from the real WebView. Never invent a trusted commit.
+        var pending: (() -> Unit)? = null
+        prepareFixture(
+            """<script>if (location.origin === '$home') location.replace('$mobile/')</script>
+               <title>Local fixture</title><p>Offline</p>""",
+        ) { url, commit ->
+            if (url == "$mobile/") pending = commit else commit()
+        }
+        rule.onNodeWithText("YouTube").performScrollTo().performClick()
+        waitFor("pending mobile commit") { pending != null && vm.uiState.value.activeTab.url == "$mobile/" }
+        rule.onNodeWithText(mobile).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        rule.runOnIdle {
+            assertNull(vm.uiState.value.activeTab.destination())
+            requireNotNull(pending).invoke()
+        }
+        waitFor("mobile identity only after visible commit") { vm.uiState.value.activeTab.destination() != null }
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("Copy page link").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test fun typedMobileRootMatchesHomeAndRetainsForwardHistory() {
+        prepareFixture("<title>Local fixture</title><p>Offline</p>")
+        val field = rule.onNode(hasSetTextAction())
+        field.performClick().performTextReplacement("$mobile/")
+        field.performImeAction()
+        waitFor("explicit mobile site") { vm.uiState.value.activeTab.destination()?.name == "YouTube" }
+        field.assertDoesNotExist()
+        rule.runOnIdle { page.loadUrl("$mobile/watch?v=local") }
+        waitFor("offline watch page") {
+            val tab = vm.uiState.value.activeTab
+            tab.detectedMedia != null && tab.canGoBack && !tab.isLoading
+        }
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitFor("compact root after Back") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$mobile/" && !tab.canGoBack && tab.canGoForward && tab.destination() != null
+        }
+        field.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Download detected media").assertDoesNotExist()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("Forward").assertIsEnabled().performClick()
+        waitFor("compact forward to watch") { vm.uiState.value.activeTab.detectedMedia != null }
+        rule.onNodeWithContentDescription("Edit address, $mobile").performClick()
+        field.assertIsFocused().assertTextContains("$mobile/watch?v=local")
+    }
+
+    @Test fun watchReviewIsLocalDismissibleAndBoundToTheCurrentPage() {
+        launchFixture("<title>Offline exercise</title><p>Offline</p>")
+        val repo = (activity.application as MyTubeApplication).container.downloadRepository
+        val original = runBlocking { repo.observeDownloads().first() }
+        rule.runOnIdle { page.evaluateJavascript("location.replace('$mobile/watch?v=local')", null) }
+        waitFor("mobile watch entry") {
+            val tab = vm.uiState.value.activeTab
+            tab.committedOrigin == mobile && tab.detectedMedia != null && !tab.isLoading
+        }
+        val review = rule.onNodeWithContentDescription("Download detected media")
+        val close = rule.onNodeWithContentDescription("Close download options")
+        review.performClick()
+        close.assertIsDisplayed()
+        rule.onNodeWithText("Audio (MP3)").performScrollTo().performClick()
+        rule.onNodeWithText("Download Audio").assertIsDisplayed()
+        rule.onNodeWithText("Rename file").performClick()
+        val name = rule.onNode(hasSetTextAction())
+        name.performTextReplacement("../invalid")
+        rule.onNodeWithText("Save").assertIsNotEnabled()
+        name.performTextReplacement("Offline sample")
+        rule.onNodeWithText("Save").assertIsEnabled().performClick()
+        waitFor("rename keyboard dismissed") { !ime() }
+        rule.onNodeWithText("Offline sample").performScrollTo().assertIsDisplayed()
+        back()
+        close.assertDoesNotExist()
+        rule.runOnIdle { assertSame(page, findWebView(activity.window.decorView)) }
+        review.performClick()
+        rule.onNodeWithText("Advanced options").performClick()
+        rule.onNodeWithText("Use best video").performClick()
+        rule.onNodeWithText("Download Video · Best").assertIsDisplayed()
+        close.performClick()
+        review.performClick()
+        rule.runOnIdle { page.evaluateJavascript("history.pushState({}, '', '/watch?v=next')", null) }
+        waitFor("changed media closes review") { vm.uiState.value.activeTab.url == "$mobile/watch?v=next" }
+        close.assertDoesNotExist()
+        review.performClick()
+        rule.onNode(hasText("Downloads") and hasClickAction()).performClick()
+        close.assertDoesNotExist()
+        rule.onNode(hasText("Browser") and hasClickAction()).performClick()
+        waitFor("return to unchanged tab after dismiss") { findWebView(activity.window.decorView) === page }
+        close.assertDoesNotExist()
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        assertEquals(original, runBlocking { repo.observeDownloads().first() })
+    }
+
+    @Test fun typedLookalikeKeepsOrdinaryNavigation() {
+        prepareFixture("<title>Local fixture</title><p>Offline</p>")
+        rule.onNode(hasSetTextAction()).performClick().performTextReplacement("$external/")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        waitFor("typed lookalike root") {
+            val tab = vm.uiState.value.activeTab
+            page.url == "$external/" && tab.url == page.url && !tab.isLoading && tab.homeLink == null
+        }
+        rule.runOnIdle { page.loadUrl("$external/watch") }
+        waitFor("second offline page") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$external/watch" && !tab.isLoading && tab.canGoBack
+        }
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitFor("root with forward history") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$external/" && !tab.canGoBack && tab.canGoForward
+        }
+        rule.onNodeWithContentDescription("Back").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Forward").assertIsEnabled()
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        val field = rule.onNode(hasSetTextAction())
+        field.assertDoesNotExist()
+        rule.onNodeWithText(external).assertIsDisplayed().performClick()
+        field.assertIsFocused().assertTextContains("$external/")
+        waitFor("root address keyboard") { ime() }
+        field.performTextReplacement(draft)
+        rule.onNodeWithText(external).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Cancel editing").performClick()
+        waitFor("root editor dismissed") { !ime() }
+        field.assertDoesNotExist()
+        rule.onNodeWithText(external).assertIsDisplayed().performClick()
+        field.performTextReplacement("$external/path")
+        field.performImeAction()
+        waitFor("typed external navigation") { page.url == "$external/path" && vm.uiState.value.activeTab.url == page.url }
+        rule.onNodeWithText(external).assertIsDisplayed()
+        field.assertTextContains("$external/path")
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        Log.i("MyTubeRuntime", "Verified one root address, edit, cancel and unbranded external navigation")
     }
 
     private fun ime() = activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime())
@@ -331,10 +507,81 @@ class BrowserRuntimeTest {
             activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", link))
         }
         rule.onNodeWithText("Downloads").performClick()
-        rule.onNodeWithText("Paste link").performClick()
-        rule.onNodeWithText(link).assertIsDisplayed()
-        rule.onNodeWithText("Add download").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Paste link").performClick()
+        val input = rule.onNodeWithText(link)
+        input.assertIsDisplayed().performClick().assertIsFocused()
+        waitFor("Quick Add keyboard") { ime() }
+        input.performImeAction()
+        waitFor("Quick Add Done hides the keyboard") { !ime() }
+        input.assertIsNotFocused().assertTextContains(link)
+        rule.onNodeWithText("Add Download").assertIsDisplayed()
         val repo = (activity.application as MyTubeApplication).container.downloadRepository
         assertTrue(runBlocking { repo.observeDownloads().first().isEmpty() })
+    }
+
+    @Test fun settingsFiltersAndLocalPlaybackFromLibrary() {
+        disposableOnly()
+        val app = (activity.application as MyTubeApplication).container
+        val repo = app.downloadRepository
+        val fixture = java.io.File(activity.cacheDir, "sample.webm")
+        instrumentation.context.assets.open("local.webm").use { input ->
+            fixture.outputStream().use { output -> input.copyTo(output) }
+        }
+        val movie = app.mediaStorePublisher.publish(fixture)
+        val task = runBlocking {
+            repo.create("https://sample.invalid/fixture.webm", DownloadFormatPreset.BestVideo, null)
+        }
+        val filter = IntentFilter(Intent.ACTION_VIEW).apply {
+            addDataScheme("content")
+            addDataType("video/webm")
+        }
+        // Record and block the handoff before Android opens a player or chooser.
+        val monitor = instrumentation.addMonitor(filter, null, true)
+        try {
+            runBlocking {
+                assertTrue(repo.claimForRun(task.id, 1))
+                repo.updateTitle(task.id, "Local test movie")
+                assertTrue(repo.complete(task.id, movie.uri.toString(), movie.mimeType, movie.fileName))
+            }
+            fun navigate(tab: String) = rule.onNode(hasText(tab) and hasClickAction()).performClick()
+            fun awaitText(text: String) {
+                rule.waitUntil(15000) { rule.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+                rule.onNodeWithText(text).assertIsDisplayed()
+            }
+            navigate("Settings")
+            rule.onNodeWithText("Dark theme").performClick()
+            rule.waitUntil(10000) { rule.onAllNodes(hasText("Dark theme") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Video · up to 1080p").performScrollTo().performClick()
+            rule.waitUntil(10000) { rule.onAllNodes(hasText("Video · up to 1080p") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            navigate("Downloads")
+            awaitText("Video · up to 1080p FHD")
+            awaitText("Completed (1)")
+            rule.onNodeWithText("Downloading (0)").performClick()
+            rule.onNodeWithText("Local test movie").assertDoesNotExist()
+            rule.onNodeWithText("Completed (1)").performClick()
+            awaitText("Local test movie")
+            navigate("Library")
+            awaitText("Local test movie")
+            rule.onNodeWithText("Audio").performClick()
+            rule.onNodeWithText("Local test movie").assertDoesNotExist()
+            rule.onNodeWithText("Videos").performClick()
+            rule.onNode(hasSetTextAction()).performTextInput("movie")
+            rule.onNode(hasSetTextAction()).performImeAction()
+            awaitText("00:12")
+            rule.onNodeWithContentDescription("Remove download Local test movie").performClick()
+            rule.onNodeWithText("Cancel").performClick()
+            rule.onNodeWithText("Local test movie").performClick()
+            assertEquals(1, monitor.hits)
+            Log.i("MyTubeRuntime", "Verified settings, filters, local WebM duration and video handoff")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+            runBlocking {
+                repo.delete(task.id)
+                app.settingsRepository.setThemeMode(ThemeMode.System)
+                app.settingsRepository.setDefaultDownloadFormat(DownloadFormatPreset.Video720p)
+            }
+            app.mediaStorePublisher.delete(movie.uri)
+            fixture.delete()
+        }
     }
 }

@@ -1,28 +1,37 @@
 package com.mytube.android.ui.browser
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,8 +46,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
@@ -50,6 +63,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextGeometricTransform
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytube.android.R
@@ -63,6 +79,7 @@ internal class AddressDraft {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DestinationToolbar(
     point: StartingPoint?,
@@ -78,6 +95,9 @@ internal fun DestinationToolbar(
     onBookmark: () -> Unit,
     onScan: (() -> Unit)?,
     draft: AddressDraft = remember { AddressDraft() },
+    onAddTab: (() -> Unit)? = null,
+    canAddTab: Boolean = true,
+    onCloseTab: (() -> Unit)? = null,
     tabs: @Composable () -> Unit,
 ) {
     val origin = requireNotNull(tab.committedOrigin ?: tab.openingOrigin())
@@ -92,78 +112,147 @@ internal fun DestinationToolbar(
         expanded = false
     }
     BackHandler(enabled = editing || expanded) { collapse() }
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    val colors = MaterialTheme.colorScheme
+    val title = when {
+        point == null -> "Opening…"
+        tab.title.isBlank() || tab.title == "New tab" ||
+            tab.title == tab.url || tab.title.startsWith("https://", ignoreCase = true) -> point.name
+        else -> tab.title
+    }
+    val regular = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp, fontWeight = FontWeight.Normal)
+    val condensed = regular.copy(textGeometricTransform = TextGeometricTransform(scaleX = 0.82f))
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val (regularWidth, condensedWidth) = remember(origin, regular, measurer, density) {
+        with(density) {
+            measurer.measure(origin, regular).size.width.toDp() to
+                measurer.measure(origin, condensed).size.width.toDp()
+        }
+    }
+    Surface(color = colors.surfaceContainerLowest) {
         Column {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val separateOrigin = LocalDensity.current.fontScale > 1.15f || maxWidth < 350.dp
-                val actionsWidth = if (tab.detectedMedia == null) 96.dp else 144.dp
-                val barHeight = if (separateOrigin) 48.dp else 64.dp
-                val topPadding = if (separateOrigin) 0.dp else 8.dp
-                Box(Modifier.padding(top = topPadding)) {
-                    when {
-                        editing || expanded -> IconButton(onClick = { collapse() }) {
-                            Icon(Icons.Default.Close, if (editing) "Cancel editing" else "Close page controls")
-                        }
-                        tab.canGoBack -> IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                        }
-                        else -> IconButton(onClick = onHome) { Icon(Icons.Default.Home, "Home") }
-                    }
-                }
-                // At large text the origin spans the width below the icons. Keep it in the edit target.
-                Column(
-                    Modifier.padding(start = 48.dp, end = if (separateOrigin) 8.dp else actionsWidth)
-                        .fillMaxWidth().heightIn(min = barHeight)
-                        .clickable(role = Role.Button, onClickLabel = "Edit address") {
-                            expanded = false
-                            editing = true
-                        }
-                        .semantics { contentDescription = "Edit address, $origin" },
-                    verticalArrangement = Arrangement.Center,
+                // Reserve the entire origin before allocating secondary actions. Only the
+                // untrusted page title can ellipsize. Very large text wraps inside the tab.
+                val download = tab.detectedMedia != null
+                val close = onCloseTab != null || editing || expanded
+                val fixed = 8.dp + 48.dp + (if (close) 48.dp else 0.dp) +
+                    (if (download) 48.dp else 0.dp)
+                val actions = 48.dp + (if (onAddTab != null) 48.dp else 0.dp) +
+                    (if (onScan != null) 48.dp else 0.dp)
+                val space = maxWidth - fixed - actions
+                // A condensed face can keep the last shortcut visible at phone widths.
+                // Never reduce text height or truncate the host to fit another button.
+                val useCondensed = !expanded && !editing && space >= condensedWidth && space < regularWidth
+                val free = maxWidth - fixed - (if (useCondensed) condensedWidth else regularWidth)
+                val add = onAddTab != null && !expanded && !editing && free >= 48.dp
+                val star = !expanded && !editing && free >= (if (add) 96.dp else 48.dp)
+                val scan = onScan != null && !expanded && !editing && free >= (if (add) 144.dp else 96.dp)
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val shape = MaterialTheme.shapes.small
                     Row(
-                        modifier = if (separateOrigin) {
-                            Modifier.heightIn(min = 48.dp).padding(end = actionsWidth - 8.dp)
-                        } else Modifier,
+                        Modifier.weight(1f).clip(shape)
+                            .background(colors.surface)
+                            .border(1.dp, colors.outline.copy(alpha = 0.4f), shape),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            point?.name ?: "Opening…",
-                            modifier = Modifier.weight(1f, fill = false),
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Icon(
-                            Icons.Default.Edit, null, Modifier.padding(start = 4.dp).size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    OriginText(origin, Modifier.padding(bottom = if (separateOrigin) 6.dp else 0.dp))
-                }
-                Row(Modifier.align(Alignment.TopEnd).padding(top = topPadding)) {
-                    IconButton(enabled = point != null, onClick = onCopy) {
-                        Icon(painterResource(R.drawable.ic_copy_link), "Copy page link")
-                    }
-                    if (tab.detectedMedia != null) {
-                        FilledIconButton(onClick = onDownload) {
-                            Icon(painterResource(R.drawable.ic_download), "Download detected media")
+                        IconButton(
+                            onClick = {
+                                if (editing) collapse()
+                                expanded = !expanded
+                            },
+                            modifier = Modifier.semantics { contentDescription = "Page controls and tabs" },
+                        ) {
+                            if (point == null) {
+                                Icon(Icons.Default.MoreVert, null)
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (point.icon == R.drawable.brand_play) {
+                                        Image(
+                                            painterResource(point.icon), null,
+                                            Modifier.size(20.dp, 14.dp)
+                                                .background(Color(0xFFFF0033), RoundedCornerShape(4.dp)),
+                                        )
+                                    } else {
+                                        Image(painterResource(point.icon), null, Modifier.size(19.dp))
+                                    }
+                                    Icon(Icons.Default.ArrowDropDown, null, Modifier.size(14.dp))
+                                }
+                            }
+                        }
+                        Column(
+                            Modifier.weight(1f)
+                                .heightIn(min = 48.dp)
+                                .combinedClickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Edit address",
+                                    onClick = {
+                                        expanded = false
+                                        editing = true
+                                    },
+                                    onLongClickLabel = "Copy page link",
+                                    onLongClick = onCopy.takeIf { point != null },
+                                )
+                                .semantics { contentDescription = "Edit address, $origin" }
+                                .padding(vertical = 4.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Text(
+                                text = title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp),
+                            )
+                            Text(
+                                origin,
+                                style = if (useCondensed) condensed else regular,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                        if (close) {
+                            IconButton(onClick = {
+                                if (editing || expanded) collapse() else onCloseTab?.invoke()
+                            }) {
+                                val label = when {
+                                    editing -> "Cancel editing"
+                                    expanded -> "Close page controls"
+                                    else -> "Close $title"
+                                }
+                                Icon(Icons.Default.Close, label, Modifier.size(18.dp))
+                            }
                         }
                     }
-                    IconButton(onClick = {
-                        if (editing) collapse()
-                        expanded = !expanded
-                    }) {
-                        Icon(Icons.Default.MoreVert, "Page controls and tabs")
+                    if (add) {
+                        IconButton(enabled = canAddTab, onClick = requireNotNull(onAddTab)) {
+                            Icon(Icons.Filled.Add, "New tab", Modifier.size(21.dp))
+                        }
+                    }
+                    if (star) BookmarkAction(bookmarked, onBookmark)
+                    if (scan) GalleryAction(requireNotNull(onScan))
+                    if (editing && point != null) CopyAction(onCopy)
+                    if (download) SiteDownloadAction {
+                        expanded = false
+                        focus.clearFocus()
+                        onDownload()
                     }
                 }
             }
             if (editing) {
-                DestinationEditor(draft, address) { if (onSubmit(it)) collapse() }
+                DestinationEditor(
+                    draft, address, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                ) { if (onSubmit(it)) collapse() }
             }
             if (expanded) {
                 tabs()
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    IconButton(onClick = onHome) { Icon(Icons.Default.Home, "Home") }
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    IconButton(onClick = { collapse(); onHome() }) { Icon(Icons.Default.Home, "Home") }
+                    IconButton(enabled = tab.canGoBack, onClick = { collapse(); onBack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
+                    }
                     IconButton(enabled = tab.canGoForward, onClick = { collapse(); onForward() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, "Forward")
                     }
@@ -171,15 +260,67 @@ internal fun DestinationToolbar(
                         if (tab.isLoading) Icon(painterResource(R.drawable.ic_stop), "Stop")
                         else Icon(Icons.Default.Refresh, "Reload")
                     }
-                    IconButton(onClick = onBookmark) {
-                        Icon(Icons.Default.Star, if (bookmarked) "Remove bookmark" else "Add bookmark",
-                            tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (onScan != null) IconButton(onClick = { collapse(); onScan() }) {
-                        Icon(painterResource(R.drawable.ic_images), "Scan page images")
-                    }
+                    if (point != null) CopyAction { collapse(); onCopy() }
+                    BookmarkAction(bookmarked, onBookmark)
+                    if (onScan != null) GalleryAction { collapse(); onScan() }
                 }
             }
+            HorizontalDivider(color = colors.outlineVariant)
+        }
+    }
+}
+
+private val StartingPoint.icon: Int
+    get() = when (name) {
+        "YouTube" -> R.drawable.brand_play
+        "Instagram" -> R.drawable.brand_instagram
+        "TikTok" -> R.drawable.brand_tiktok
+        "Facebook" -> R.drawable.brand_facebook
+        "X" -> R.drawable.brand_x
+        "Vimeo" -> R.drawable.brand_vimeo
+        else -> R.drawable.ic_images
+    }
+
+@Composable
+private fun CopyAction(onCopy: () -> Unit) {
+    IconButton(onClick = onCopy) {
+        Icon(painterResource(R.drawable.ic_copy_link), "Copy page link")
+    }
+}
+
+@Composable
+internal fun BookmarkAction(bookmarked: Boolean, onBookmark: () -> Unit) {
+    IconButton(onClick = onBookmark) {
+        Icon(
+            Icons.Default.Star,
+            if (bookmarked) "Remove bookmark" else "Add bookmark",
+            modifier = Modifier.size(20.dp),
+            tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+internal fun GalleryAction(onScan: () -> Unit) {
+    IconButton(onClick = onScan) {
+        Icon(
+            painterResource(R.drawable.ic_images), "Scan page images", Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+internal fun SiteDownloadAction(onDownload: () -> Unit) {
+    IconButton(onClick = onDownload) {
+        Box(
+            Modifier.size(30.dp)
+                .shadow(5.dp, CircleShape, ambientColor = Color.Red, spotColor = Color.Red)
+                .background(Brush.linearGradient(listOf(Color(0xFFFF384E), Color(0xFFD71E31))), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(painterResource(R.drawable.ic_download), "Download detected media", Modifier.size(18.dp), tint = Color.White)
         }
     }
 }
@@ -198,7 +339,7 @@ internal fun OriginText(origin: String, modifier: Modifier = Modifier) {
 internal fun DestinationEditor(
     draft: AddressDraft,
     address: String,
-    modifier: Modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+    modifier: Modifier = Modifier,
     onSubmit: (String) -> Unit,
 ) {
     // Selection and IME events alone must never pin an old URL across a redirect.

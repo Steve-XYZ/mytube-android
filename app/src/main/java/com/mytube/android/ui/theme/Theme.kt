@@ -22,19 +22,21 @@ val BrandPink = Color(0xFFE51F68)
 private val DarkColorScheme = darkColorScheme(
     primary = Color(0xFFFF8796),
     onPrimary = Color(0xFF400B1C),
-    primaryContainer = Color(0xFF54172A),
+    primaryContainer = Color(0xFF521F30),
     onPrimaryContainer = Color(0xFFFFD9E1),
     secondary = Color(0xFFFF95C0),
     onSecondary = Color(0xFF450326),
-    secondaryContainer = Color(0xFF54172A),
+    secondaryContainer = Color(0xFF521F30),
     onSecondaryContainer = Color(0xFFFFD9E1),
-    background = Color(0xFF0E0E14),
-    onBackground = Color(0xFFF2F0F5),
-    surface = Color(0xFF17171F),
-    onSurface = Color(0xFFF2F0F5),
-    surfaceVariant = Color(0xFF242430),
-    onSurfaceVariant = Color(0xFFC9C5D0),
+    background = Color(0xFF0E0D13),
+    onBackground = Color(0xFFF8F7FB),
+    surface = Color(0xFF1E1E25),
+    surfaceContainerLowest = Color(0xFF101015),
+    onSurface = Color(0xFFF8F7FB),
+    surfaceVariant = Color(0xFF31313B),
+    onSurfaceVariant = Color(0xFFB6B4BD),
     outline = Color(0xFF948E9C),
+    outlineVariant = Color(0xFF393841),
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -49,6 +51,7 @@ private val LightColorScheme = lightColorScheme(
     background = Color(0xFFF8F7FA),
     onBackground = Color(0xFF1D1B20),
     surface = Color.White,
+    surfaceContainerLowest = Color.White,
     onSurface = Color(0xFF1D1B20),
     surfaceVariant = Color(0xFFF0EDF3),
     onSurfaceVariant = Color(0xFF625D68),
@@ -81,7 +84,7 @@ fun MyTubeTheme(
             // even when the app switches theme independently of the device.
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 @Suppress("DEPRECATION")
-                window.navigationBarColor = colors.surface.toArgb()
+                window.navigationBarColor = colors.surfaceContainerLowest.toArgb()
             }
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !useDarkTheme

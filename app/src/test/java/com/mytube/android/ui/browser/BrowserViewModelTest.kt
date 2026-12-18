@@ -211,7 +211,7 @@ class BrowserViewModelTest {
     }
 
     @Test
-    fun `Home preserves the tab and typed navigation opts out even on a recognized host`() = runTest {
+    fun `Home preserves the tab and explicit site entry waits for a new commit`() = runTest {
         val vm = createViewModel()
         val url = "https://vimeo.com"
         vm.openHomeLink(url)
@@ -228,6 +228,16 @@ class BrowserViewModelTest {
         assertNull(vm.uiState.value.activeTab.destination())
         vm.selectTab(1)
         vm.requestNavigation(url)
+        vm.onPageStarted(1, url)
+        assertNull(vm.uiState.value.activeTab.destination())
+        vm.onPageCommitted(1, url)
+        assertEquals("Vimeo", vm.uiState.value.activeTab.destination()?.name)
+
+        val other = "https://vimeo.com.example.invalid/"
+        vm.requestNavigation(other)
+        vm.onPageStarted(1, other)
+        vm.onPageCommitted(1, other)
+        assertNull(vm.uiState.value.activeTab.destination())
         vm.onPageStarted(1, url)
         vm.onPageCommitted(1, url)
         assertNull(vm.uiState.value.activeTab.destination())

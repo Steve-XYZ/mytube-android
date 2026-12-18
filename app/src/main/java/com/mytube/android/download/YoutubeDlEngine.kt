@@ -1,6 +1,7 @@
 package com.mytube.android.download
 
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
@@ -60,6 +61,20 @@ class YoutubeDlEngine(
             ?.maxByOrNull(File::lastModified)
             ?: error("yt-dlp completed without producing a media file")
 
+        formatPreset.maxHeight?.let { limit ->
+            val height = try {
+                val reader = MediaMetadataRetriever()
+                try {
+                    reader.setDataSource(result.absolutePath)
+                    reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+                } finally {
+                    reader.release()
+                }
+            } catch (_: RuntimeException) {
+                null
+            }
+            verifyVideoHeight(height, limit)
+        }
         DownloadedMedia(file = result, title = title)
     }
 
@@ -111,6 +126,12 @@ class YoutubeDlEngine(
     private companion object {
         const val UpdateIntervalMs = 24 * 60 * 60 * 1_000L
     }
+}
+
+internal class VideoHeightException(val height: Int?, val limit: Int) : Exception()
+
+internal fun verifyVideoHeight(height: Int?, limit: Int) {
+    if (height == null || height !in 1..limit) throw VideoHeightException(height, limit)
 }
 
 internal fun createDownloadRequest(

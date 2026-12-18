@@ -13,9 +13,9 @@ internal data class StartingPoint(
 internal val startingPoints = listOf(
     StartingPoint("YouTube", "Videos · Shorts", "https://www.youtube.com", setOf("https://m.youtube.com")),
     StartingPoint("Instagram", "Reels · Posts", "https://www.instagram.com"),
-    StartingPoint("TikTok", "Videos", "https://www.tiktok.com"),
+    StartingPoint("TikTok", "Videos · Trends", "https://www.tiktok.com"),
     StartingPoint("X", "Video posts", "https://x.com"),
-    StartingPoint("Vimeo", "Videos", "https://vimeo.com"),
+    StartingPoint("Vimeo", "Videos · HD", "https://vimeo.com"),
     StartingPoint("Facebook", "Videos · Reels", "https://www.facebook.com", setOf("https://m.facebook.com")),
 )
 
@@ -35,8 +35,8 @@ internal fun BrowserTab.destination(): StartingPoint? {
     return startingPoints.firstOrNull { it.url == entry && (origin == entry || origin in it.alternateOrigins) }
 }
 
-// A fresh Home request can reserve the final toolbar height without asserting a site identity.
-// Redirects, typed URLs, errors and history always fall back to normal browser controls.
+// A fresh request for a shortcut root can reserve toolbar space without asserting a site
+// identity. Redirects, deep links, errors and history use normal controls until confirmed.
 internal fun BrowserTab.openingOrigin(): String? {
     val requested = homeLink ?: return null
     if (!isLoading || committedOrigin != null || canGoBack || rendererGone || errorMessage != null) return null

@@ -38,3 +38,24 @@
 -keep class com.mytube.android.ui.browser.DetectedMedia { *; }
 -keep class com.mytube.android.ui.browser.DestinationKt { *; }
 -keep class com.mytube.android.ui.browser.DestinationToolbarKt { *; }
+
+# The separate instrumentation APK also uses the default-argument bridges and
+# single-argument publisher that the app itself need not call after a rename.
+-keep interface com.mytube.android.data.download.DownloadRepository { *; }
+-keep class com.mytube.android.data.download.DownloadRepository$DefaultImpls { *; }
+-keep class com.mytube.android.download.MediaStorePublisher { public *; }
+-keep class com.mytube.android.data.download.DownloadTask { public *; }
+-keep class com.mytube.android.data.settings.DataStoreSettingsRepository { public *; }
+
+# The offline screen fixtures call these Compose functions and constructors directly.
+-keep class com.mytube.android.ui.theme.ThemeKt { public *; }
+-keep class com.mytube.android.ui.browser.BrowserScreenKt { public *; }
+-keep class com.mytube.android.ui.downloads.DownloadsScreenKt { public *; }
+-keep class com.mytube.android.ui.library.LibraryScreenKt { public *; }
+-keep class com.mytube.android.ui.library.LibraryViewModel { public *; }
+-keep class com.mytube.android.data.browser.Bookmark { public *; }
+-keep class com.mytube.android.data.browser.HistoryEntry { public *; }
+-keep class androidx.compose.ui.unit.DensityKt { public *; }
+-keep class androidx.compose.foundation.layout.SizeKt { public *; }
+-keep class androidx.compose.foundation.layout.BoxKt { public *; }
+-keep class androidx.activity.compose.LocalActivityResultRegistryOwner { public *; }
