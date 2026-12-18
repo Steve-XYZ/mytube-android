@@ -77,7 +77,7 @@ class BrowserRuntimeTest {
         return null
     }
 
-    private fun launchFixture(html: String) {
+    private fun prepareFixture(html: String) {
         disposableOnly()
         waitFor("active browser window") { activity.hasWindowFocus() }
         // Materialize an empty tab first so the fixture is installed before tapping the real tile.
@@ -102,9 +102,65 @@ class BrowserRuntimeTest {
             }
             vm.showHome()
         }
+    }
+
+    private fun launchFixture(html: String) {
+        prepareFixture(html)
         rule.onNodeWithText("YouTube").performScrollTo().performClick()
         waitFor("Home destination commit") { page.url == "$home/" && vm.uiState.value.activeTab.destination() != null }
         rule.onNodeWithContentDescription("Edit address, $home").assertIsDisplayed()
+    }
+
+    @Test fun homeMobileRedirectAndTabReturnKeepCompactControls() {
+        launchFixture("<title>Local fixture</title><p>Offline</p>")
+        rule.runOnIdle { page.evaluateJavascript("location.replace('/first')", null) }
+        waitFor("same-origin redirect") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$home/first" && !tab.isLoading && tab.destination() != null
+        }
+        rule.runOnIdle { page.evaluateJavascript("location.replace('$mobile/')", null) }
+        waitFor("mobile root after redirect") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$mobile/" && !tab.isLoading && tab.destination() != null
+        }
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Page controls and tabs").performClick()
+        rule.onNodeWithContentDescription("New tab").performClick()
+        waitFor("blank second tab") { vm.uiState.value.activeTab.url == null }
+        rule.onNodeWithText("Local fixture").performScrollTo().performClick()
+        waitFor("reattached original tab") { findWebView(activity.window.decorView) === page }
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Home").performClick()
+        rule.onNodeWithContentDescription("Return to page").performClick()
+        rule.onNodeWithContentDescription("Edit address, $mobile").assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertDoesNotExist()
+    }
+
+    @Test fun typedMobileRootUsesOrdinaryNavigation() {
+        prepareFixture("<title>Local fixture</title><p>Offline</p>")
+        rule.onNode(hasSetTextAction()).performClick().performTextReplacement("$mobile/")
+        rule.onNode(hasSetTextAction()).performImeAction()
+        waitFor("typed mobile root") {
+            val tab = vm.uiState.value.activeTab
+            page.url == "$mobile/" && tab.url == page.url && !tab.isLoading && tab.homeLink == null
+        }
+        rule.runOnIdle { page.loadUrl("$mobile/watch") }
+        waitFor("second offline page") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$mobile/watch" && !tab.isLoading && tab.canGoBack
+        }
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitFor("root with forward history") {
+            val tab = vm.uiState.value.activeTab
+            tab.url == "$mobile/" && !tab.canGoBack && tab.canGoForward
+        }
+        rule.onNodeWithContentDescription("Back").assertIsNotEnabled()
+        rule.onNodeWithContentDescription("Forward").assertIsEnabled()
+        rule.onNodeWithContentDescription("Copy page link").assertDoesNotExist()
+        rule.onNodeWithText(mobile).assertIsDisplayed()
+        rule.onNode(hasSetTextAction()).assertIsDisplayed().assertTextContains("$mobile/")
+        Log.i("MyTubeRuntime", "Reproduced simultaneous origin and address on typed root")
     }
 
     private fun ime() = activity.window.decorView.rootWindowInsets.isVisible(WindowInsets.Type.ime())
