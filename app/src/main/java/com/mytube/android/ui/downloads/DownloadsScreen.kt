@@ -98,7 +98,6 @@ import com.mytube.android.ui.components.ItemActions
 fun DownloadsRoute(
     viewModel: DownloadsViewModel,
     onPaste: () -> Unit,
-    onDismissSuggestion: (() -> Unit)?,
     pasteError: Int?,
     onClearError: () -> Unit,
     onOpen: (DownloadTask) -> Unit,
@@ -119,7 +118,6 @@ fun DownloadsRoute(
     DownloadsScreen(
         uiState = uiState,
         onPaste = onPaste,
-        onDismissSuggestion = onDismissSuggestion,
         pasteError = pasteError,
         onSourceUrlChanged = {
             onClearError()
@@ -147,7 +145,6 @@ fun DownloadsScreen(
     onDelete: (String) -> Unit,
     onOpen: (DownloadTask) -> Unit,
     onPaste: () -> Unit = {},
-    onDismissSuggestion: (() -> Unit)? = null,
     pasteError: Int? = null,
 ) {
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.All) }
@@ -170,7 +167,7 @@ fun DownloadsScreen(
     }
 
     val title = stringResource(R.string.downloads_title)
-    val error = pasteError?.takeIf { uiState.sourceUrl.isEmpty() && onDismissSuggestion == null }
+    val error = pasteError?.takeIf { uiState.sourceUrl.isEmpty() }
     val queue = remember(uiState.downloads) {
         DownloadFilter.entries.associateWith { tab ->
             when (tab) {
@@ -192,14 +189,6 @@ fun DownloadsScreen(
         item {
             DownloadHeader(title, filter, queue) { filter = it }
         }
-        if (onDismissSuggestion != null && uiState.sourceUrl.isEmpty() && !uiState.isSubmitting) {
-            item {
-                Box(Modifier.padding(horizontal = 16.dp)) {
-                    CopiedLinkBar(onPaste, onDismissSuggestion)
-                }
-            }
-        }
-        // The clipboard suggestion can disappear on the first keystroke. Keep the input focused.
         item(key = "quick-add") {
             QuickAdd(
                 uiState = uiState,

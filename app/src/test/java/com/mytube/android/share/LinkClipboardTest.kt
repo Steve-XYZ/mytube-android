@@ -15,6 +15,8 @@ class LinkClipboardTest {
         listOf(
             "example.org/clip.mp4",
             "youtu.be/synthetic",
+            "youtu.be/aqz-KE-bpKQ?si=example",
+            "www.youtube.com/watch?v=aqz-KE-bpKQ&t=5s",
             "www.youtube.com/shorts/synthetic",
             "vimeo.com/12345",
             "example.org/sample.mp3?example=1",

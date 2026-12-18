@@ -169,12 +169,34 @@ class DownloadsScreenTest {
     }
 
     @Test
-    fun dismissThenPasteAndClearNeverSubmits() {
-        state.value = DownloadsUiState()
-        val suggest = mutableStateOf(true)
-        showCompactScreen(suggest = suggest)
-        composeRule.onNodeWithContentDescription("Paste copied link").assertHeightIsAtLeast(48.dp)
+    fun copiedLinkUsesOneExplicitActionAtLargeText() {
+        var dismissals = 0
+        composeRule.setContent {
+            val largeText = Density(LocalDensity.current.density, fontScale = 1.5f)
+            CompositionLocalProvider(LocalDensity provides largeText) {
+                MyTubeTheme(themeMode = ThemeMode.Dark) {
+                    Box(Modifier.size(width = 296.dp, height = 240.dp)) {
+                        val format = DownloadFormatPreset.AudioMp3
+                        CopiedLinkBar(format, { submitted.add(format) }, { dismissals++ })
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithText("Copied link").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio · MP3").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Dismiss").assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, dismissals)
+            assertEquals(0, submitted.size)
+        }
+        composeRule.onNodeWithText("Download").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.runOnIdle { assertEquals(listOf(DownloadFormatPreset.AudioMp3), submitted) }
+    }
+
+    @Test
+    fun manualPasteAndClearNeverSubmit() {
+        state.value = DownloadsUiState()
+        showCompactScreen()
         composeRule.onNodeWithContentDescription("Paste link").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.onNodeWithText("Pasted link").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Clear link").performClick()
@@ -185,7 +207,6 @@ class DownloadsScreenTest {
     private fun showCompactScreen(
         theme: ThemeMode = ThemeMode.Light,
         height: Int = 340,
-        suggest: androidx.compose.runtime.MutableState<Boolean> = mutableStateOf(false),
     ) {
         composeRule.setContent {
             val largeText = Density(LocalDensity.current.density, fontScale = 1.5f)
@@ -203,7 +224,6 @@ class DownloadsScreenTest {
                             onDelete = {},
                             onOpen = {},
                             onPaste = { state.value = state.value.copy(sourceUrl = sourceUrl, pasted = true) },
-                            onDismissSuggestion = if (suggest.value) ({ suggest.value = false }) else null,
                         )
                     }
                 }

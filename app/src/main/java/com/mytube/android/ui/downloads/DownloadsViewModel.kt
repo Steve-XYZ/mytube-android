@@ -144,9 +144,9 @@ class DownloadsViewModel(
         }
     }
 
-    // Browser review is independent of Quick Add, including a pending Share or image draft.
+    // Confirmed links are independent of Quick Add, including a pending Share or image draft.
     // Read the current queue only on confirmation. uiState can be stale while offscreen.
-    internal fun enqueueFromBrowser(
+    internal fun enqueueConfirmed(
         source: String,
         format: DownloadFormatPreset,
         fileName: String?,

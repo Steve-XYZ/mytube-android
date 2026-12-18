@@ -4,13 +4,11 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -31,7 +29,6 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -65,6 +62,7 @@ import com.mytube.android.ui.browser.FullscreenVideo
 import com.mytube.android.ui.downloads.CopiedLinkBar
 import com.mytube.android.ui.downloads.DownloadsRoute
 import com.mytube.android.ui.downloads.DownloadsViewModel
+import com.mytube.android.ui.downloads.downloadPermissionGate
 import com.mytube.android.ui.library.LibraryScreen
 import com.mytube.android.ui.library.LibraryViewModel
 import com.mytube.android.ui.settings.SettingsScreen
@@ -114,10 +112,20 @@ fun MyTubeApp(
     val checkClipboard = review == null && focused && suggestionsEnabled && sharedDownloadRequest == null
     // A paused composition may miss an entire stop/start pair. Observe resume directly.
     LifecycleResumeEffect(checkClipboard) {
-        hint = if (checkClipboard && !suggestionsBlocked) {
-            clipboard.hint()?.takeIf { it.copiedAt > handledThrough }
-        } else null
-        onPauseOrDispose { hint = null }
+        val lookup = coroutineScope.launch {
+            if (!checkClipboard || suggestionsBlocked) return@launch
+            // Android may finish classifying the link just after the window gains focus.
+            for (wait in listOf(0L, 250L, 750L)) {
+                delay(wait)
+                val recent = clipboard.hint() ?: continue
+                if (recent.copiedAt > handledThrough) hint = recent
+                break
+            }
+        }
+        onPauseOrDispose {
+            lookup.cancel()
+            hint = null
+        }
     }
     LaunchedEffect(hint) {
         val recent = hint ?: return@LaunchedEffect
@@ -141,17 +149,37 @@ fun MyTubeApp(
         handledThrough = maxOf(handledThrough, suggestion?.copiedAt ?: 0L)
         hint = null
     }
-    val draftMessage = stringResource(R.string.draft_present)
-    val paste: () -> Unit = paste@{
-        if (!downloadsViewModel.canPasteNow) {
-            coroutineScope.launch { snackbarHostState.showSnackbar(draftMessage) }
-            return@paste
+    fun notifyUser(message: String) {
+        snackbarHostState.currentSnackbarData?.dismiss()
+        coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+    }
+    fun queuedMessage(muted: Boolean) =
+        if (muted) "Added to Downloads. Notifications are off." else "Added to Downloads."
+
+    val downloadCopied = downloadPermissionGate<Pair<String, DownloadFormatPreset>>(
+        onDenied = { notifyUser("Storage permission is required on this Android version.") },
+    ) { (url, format), muted ->
+        downloadsViewModel.enqueueConfirmed(url, format, null) { error ->
+            notifyUser(error ?: queuedMessage(muted))
         }
-        val result = clipboard.paste(suggestion)
-        handledThrough = System.currentTimeMillis()
+    }
+    val draftMessage = stringResource(R.string.draft_present)
+    fun useClipboard(expected: LinkHint?, format: DownloadFormatPreset? = null) {
+        if (!downloadsViewModel.canPasteNow) {
+            notifyUser(draftMessage)
+            return
+        }
+        if (expected != null && (expected != hint || expected.copiedAt <= handledThrough)) return
+        val result = clipboard.paste(expected)
+        handledThrough = expected?.copiedAt ?: System.currentTimeMillis()
         hint = null
         pasteError = when (result) {
             is PasteResult.Link -> {
+                if (format != null) {
+                    pasteError = null
+                    downloadCopied(result.url to format)
+                    return
+                }
                 downloadsViewModel.preparePaste(result.url)
                 null
             }
@@ -163,6 +191,7 @@ fun MyTubeApp(
         snackbarHostState.currentSnackbarData?.dismiss()
         backStack.navigateTo(DownloadsDestination)
     }
+    val paste: () -> Unit = { useClipboard(suggestion) }
     // Navigation 3 may retain a destination entry while the settings or hint changes.
     val currentSettings by rememberUpdatedState(appUiState)
     val latestDestination by rememberUpdatedState(currentDestination)
@@ -227,28 +256,27 @@ fun MyTubeApp(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
-            bottomBar = {
-                Column {
-                    val showInBrowserHome = if (suggestion != null && currentDestination == BrowserDestination) {
-                        val browser by browserViewModel.uiState.collectAsStateWithLifecycle()
-                        browser.showHome || browser.activeTab.url == null
-                    } else false
-                    if (!showInBrowserHome && suggestion != null && currentDestination != SettingsDestination &&
-                        currentDestination != DownloadsDestination &&
-                        WindowInsets.ime.getBottom(LocalDensity.current) == 0
-                    ) {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                            CopiedLinkBar(onPaste = paste, onDismiss = dismiss)
-                        }
+            topBar = {
+                val recent = suggestion
+                if (recent != null && currentDestination != SettingsDestination) {
+                    val format = appUiState.defaultDownloadFormat
+                    Box(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        CopiedLinkBar(
+                            format = format,
+                            onDownload = { useClipboard(recent, format) },
+                            onDismiss = dismiss,
+                        )
                     }
-                    MyTubeNavigationBar(
-                        currentDestination = currentDestination,
-                        onDestinationSelected = {
-                            review = null
-                            backStack.navigateTo(it)
-                        },
-                    )
                 }
+            },
+            bottomBar = {
+                MyTubeNavigationBar(
+                    currentDestination = currentDestination,
+                    onDestinationSelected = {
+                        review = null
+                        backStack.navigateTo(it)
+                    },
+                )
             },
         ) { contentPadding ->
             Box(
@@ -271,7 +299,6 @@ fun MyTubeApp(
                                     viewModel = browserViewModel,
                                     session = browserSession,
                                     onPaste = paste,
-                                    onDismissSuggestion = dismiss.takeIf { suggestion != null },
                                     onLinkCopied = {
                                         handledThrough = System.currentTimeMillis()
                                         hint = null
@@ -308,7 +335,6 @@ fun MyTubeApp(
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
                                     onPaste = paste,
-                                    onDismissSuggestion = dismiss.takeIf { suggestion != null },
                                     pasteError = pasteError,
                                     onClearError = { pasteError = null },
                                     onOpen = openDownload,
@@ -374,11 +400,7 @@ fun MyTubeApp(
                         onQueued = { muted ->
                             if (review === reviewing) {
                                 review = null
-                                coroutineScope.launch {
-                                    val message = if (muted) "Added to Downloads. Notifications are off."
-                                        else "Added to Downloads."
-                                    snackbarHostState.showSnackbar(message)
-                                }
+                                notifyUser(queuedMessage(muted))
                             }
                         },
                     )

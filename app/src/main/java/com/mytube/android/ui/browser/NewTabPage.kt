@@ -81,7 +81,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytube.android.R
-import com.mytube.android.ui.downloads.CopiedLinkBar
 
 @Composable
 internal fun OpenTabsButton(uiState: BrowserUiState, onSelect: (Long) -> Unit) {
@@ -129,7 +128,6 @@ internal fun NewTabPage(
     onOpenStartingPoint: (String) -> Unit,
     onMessage: (String) -> Unit,
     onPaste: () -> Unit,
-    onDismissSuggestion: (() -> Unit)?,
 ) {
     val compact = LocalDensity.current.fontScale > 1.2f
     Column(
@@ -149,10 +147,6 @@ internal fun NewTabPage(
         }
         Spacer(Modifier.height(if (compact) 10.dp else 24.dp))
         HomeSearch(tabId, address, onAddressChanged, onGo, onPaste, onMessage)
-        if (onDismissSuggestion != null) {
-            Spacer(Modifier.height(if (compact) 4.dp else 14.dp))
-            CopiedLinkBar(onPaste, onDismissSuggestion)
-        }
         Spacer(Modifier.height(if (compact) 8.dp else 21.dp))
         Text(
             stringResource(R.string.browser_starting_points),
