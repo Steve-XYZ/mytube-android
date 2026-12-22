@@ -13,8 +13,10 @@ android {
         applicationId = "com.mytube.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.5.0"
+        // The release workflow passes a number that only goes up. Android refuses a lower one.
+        versionCode = providers.gradleProperty("releaseNumber").map(String::toInt).getOrElse(7)
+        versionName = "0.6.0"
+        manifestPlaceholders["appLabel"] = "@string/app_name"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         testProguardFiles("proguard-debug.pro")
@@ -29,8 +31,23 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Set only by the release workflow. Without it the release build stays unsigned,
+    // so no other key can ever end up on a published installer.
+    val releaseKey = providers.environmentVariable("MYTUBE_KEYSTORE").orNull
+    if (releaseKey != null) {
+        signingConfigs.create("published") {
+            storeFile = file(releaseKey)
+            storePassword = providers.environmentVariable("MYTUBE_KEYSTORE_PASSWORD").get()
+            keyAlias = "mytube"
+            keyPassword = storePassword
+        }
+    }
+
     buildTypes {
         debug {
+            // Installs beside the published app, which is signed with a different key.
+            applicationIdSuffix = ".dev"
+            manifestPlaceholders["appLabel"] = "MyTube dev"
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -40,6 +57,7 @@ android {
             )
         }
         release {
+            signingConfig = signingConfigs.findByName("published")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

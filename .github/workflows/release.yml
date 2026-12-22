@@ -1,0 +1,130 @@
+name: Release
+
+# A push to main publishes an installer. A pull request that touches the release
+# setup runs the same steps with a throwaway key and publishes nothing.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'app/build.gradle.kts'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PUBLISH: ${{ github.event_name != 'pull_request' }}
+      MYTUBE_KEYSTORE: ${{ github.workspace }}/../release.p12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Get the signing key
+        id: key
+        env:
+          KEYSTORE: ${{ github.event_name != 'pull_request' && secrets.RELEASE_KEYSTORE || '' }}
+        run: |
+          if [[ "$PUBLISH" != true ]]; then
+            keytool -genkeypair -keystore "$MYTUBE_KEYSTORE" -storetype PKCS12 -alias mytube \
+              -keyalg RSA -keysize 2048 -dname CN=throwaway -storepass throwaway
+          elif [[ -n "$KEYSTORE" ]]; then
+            base64 -d <<< "$KEYSTORE" > "$MYTUBE_KEYSTORE"
+          else
+            echo "::warning::Nothing was published. Run scripts/create-release-key.sh once to create the signing key."
+            exit 0
+          fi
+          echo ready=true >> "$GITHUB_OUTPUT"
+      - uses: gradle/actions/setup-gradle@v6
+        if: steps.key.outputs.ready
+      - name: Build the installers
+        if: steps.key.outputs.ready
+        env:
+          MYTUBE_KEYSTORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.RELEASE_KEYSTORE_PASSWORD || 'throwaway' }}
+        run: |
+          # Run numbers only go up. Local builds use small numbers, so start well above them.
+          ./gradlew :app:assembleRelease -PreleaseNumber=$((100 + GITHUB_RUN_NUMBER))
+          mkdir dist
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk dist/MyTube.apk
+          cp app/build/outputs/apk/release/app-x86_64-release.apk dist/MyTube-x86_64.apk
+          rm "$MYTUBE_KEYSTORE"
+      - name: Prepare the Android SDK
+        if: steps.key.outputs.ready
+        run: |
+          tools="$(find -L "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          test -x "$tools"
+          echo "$(dirname "$tools")" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          "$tools" "emulator" "system-images;android-34;google_apis;x86_64" > "$RUNNER_TEMP/sdk.log" || { tail -40 "$RUNNER_TEMP/sdk.log"; exit 1; }
+      - name: Start an ephemeral API 34 device
+        if: steps.key.outputs.ready
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n browser -k "system-images;android-34;google_apis;x86_64" -d pixel_5 -p "$ANDROID_AVD_HOME/browser.avd"
+          # Different SDK tool versions may use different defaults for the AVD index.
+          if [[ ! -f "$ANDROID_AVD_HOME/browser.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/browser.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/browser.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/browser.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x browser
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @browser -no-window -gpu swiftshader -accel on -no-snapshot -no-audio -no-boot-anim -no-metrics > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          for i in {1..90}; do
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && adb shell pm path android | grep -q package; then
+              adb shell svc power stayon true
+              adb shell settings put system screen_off_timeout 1800000
+              adb shell input keyevent KEYCODE_WAKEUP
+              adb shell wm dismiss-keyguard
+              adb shell settings put secure show_ime_with_hard_keyboard 1
+              adb shell dumpsys webviewupdate | head -10
+              adb shell pm list packages | grep -i talkback || true
+              adb shell settings get secure enabled_accessibility_services
+              exit 0
+            fi
+            sleep 3
+          done
+          tail -50 "$RUNNER_TEMP/emulator.log"
+          exit 1
+      - name: Update the previous release and open the app
+        if: steps.key.outputs.ready
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Installing over the last release fails if the key changed or the number went down.
+          if [[ "$PUBLISH" == true ]] && [[ -n "$(gh release list --limit 1)" ]]; then
+            gh release download --pattern MyTube-x86_64.apk --output "$RUNNER_TEMP/previous.apk"
+            adb install "$RUNNER_TEMP/previous.apk"
+            adb shell am start -W -n com.mytube.android/.MainActivity
+          fi
+          adb install -r dist/MyTube-x86_64.apk
+          adb logcat -c
+          adb shell am start -W -n com.mytube.android/.MainActivity
+          sleep 15
+          adb logcat -d -s AndroidRuntime:E
+          adb shell pidof com.mytube.android
+      - name: Publish
+        if: steps.key.outputs.ready && env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number=$((100 + GITHUB_RUN_NUMBER))
+          gh release create "build-$number" dist/*.apk --target "$GITHUB_SHA" --title "MyTube build $number" --generate-notes
