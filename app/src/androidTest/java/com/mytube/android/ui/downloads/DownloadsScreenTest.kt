@@ -40,6 +40,7 @@ class DownloadsScreenTest {
     private val paused = mutableListOf<String>()
     private val cancelled = mutableListOf<String>()
     private val submitted = mutableListOf<DownloadFormatPreset>()
+    private val deleted = mutableListOf<String>()
 
     @Test
     fun selectedFormatIsVisibleAndCanBeChangedBeforeSubmitting() {
@@ -48,25 +49,12 @@ class DownloadsScreenTest {
             .assertIsDisplayed()
             .performClick()
         composeRule.onNodeWithText(DownloadFormatPreset.BestVideo.displayName).performClick()
-        composeRule.onNodeWithText("Add Download")
+        composeRule.onNodeWithText("Add download")
             .performScrollTo()
             .assertHeightIsAtLeast(48.dp)
             .performClick()
 
         composeRule.runOnIdle { assertEquals(listOf(DownloadFormatPreset.BestVideo), submitted) }
-    }
-
-    @Test
-    fun preparedImageKeepsOriginalFormat() {
-        state.value = state.value.copy(formatPreset = DownloadFormatPreset.ImageOriginal)
-        showCompactScreen()
-        composeRule.onNodeWithText(DownloadFormatPreset.ImageOriginal.displayName)
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.onNodeWithText(DownloadFormatPreset.BestVideo.displayName).assertDoesNotExist()
-        composeRule.onNodeWithText("Add Download").performScrollTo().performClick()
-
-        composeRule.runOnIdle { assertEquals(listOf(DownloadFormatPreset.ImageOriginal), submitted) }
     }
 
     @Test
@@ -131,6 +119,47 @@ class DownloadsScreenTest {
     }
 
     @Test
+    fun quickAddStaysOneLineUntilItIsNeeded() {
+        state.value = DownloadsUiState(downloads = listOf(DownloadTask(
+            id = "queued", sourceUrl = "https://example.com/other", title = "Queued clip",
+            formatPreset = DownloadFormatPreset.Video720p, state = DownloadState.Queued, createdAt = 1, updatedAt = 2,
+        )))
+        showCompactScreen()
+        composeRule.onNodeWithText("Add download").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Media page URL").performClick()
+        composeRule.onNodeWithText("Add download").assertExists()
+        composeRule.runOnIdle { state.value = state.value.copy(sourceUrl = sourceUrl) }
+        composeRule.onNodeWithText("Add download").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, submitted.size)
+            state.value = state.value.copy(sourceUrl = "")
+        }
+        composeRule.onNodeWithText("Add download").assertDoesNotExist()
+    }
+
+    @Test
+    fun endedTasksRetryOrLeaveTheQueueInOneStep() {
+        val ended = listOf(DownloadState.Failed, DownloadState.Cancelled).map {
+            DownloadTask(
+                id = it.name, sourceUrl = sourceUrl, title = it.name + " clip",
+                formatPreset = DownloadFormatPreset.Video720p, state = it, createdAt = 1, updatedAt = 2,
+            )
+        }
+        state.value = DownloadsUiState(downloads = ended)
+        showCompactScreen(height = 488)
+        ended.forEach { task ->
+            composeRule.onNode(hasScrollToIndexAction()).performScrollToKey(task.id)
+            composeRule.onNodeWithContentDescription("Retry ${task.title}").performScrollTo().performClick()
+            composeRule.onNodeWithContentDescription("Remove ${task.title} from queue").performScrollTo().performClick()
+        }
+        composeRule.runOnIdle {
+            assertEquals(ended.map { it.id }, retried)
+            assertEquals(ended.map { it.id }, deleted)
+            assertEquals(0, cancelled.size)
+        }
+    }
+
+    @Test
     fun doneDismissesUrlEditingWithoutStartingADownload() {
         showCompactScreen()
         composeRule.onNodeWithText(sourceUrl).performClick().assertIsFocused()
@@ -162,7 +191,7 @@ class DownloadsScreenTest {
     fun emptyActionFocusesLinkWithoutSubmitting() {
         state.value = DownloadsUiState()
         showCompactScreen()
-        composeRule.onNodeWithText("Add Download").performScrollTo().performClick()
+        composeRule.onNodeWithText("Add download").performScrollTo().performClick()
         composeRule.onNodeWithContentDescription("Media page URL").assertIsFocused()
         composeRule.onNodeWithText("Enter or paste a link first.").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
@@ -171,22 +200,28 @@ class DownloadsScreenTest {
     @Test
     fun copiedLinkUsesOneExplicitActionAtLargeText() {
         var dismissals = 0
+        var choices = 0
         composeRule.setContent {
             val largeText = Density(LocalDensity.current.density, fontScale = 1.5f)
             CompositionLocalProvider(LocalDensity provides largeText) {
                 MyTubeTheme(themeMode = ThemeMode.Dark) {
                     Box(Modifier.size(width = 296.dp, height = 240.dp)) {
                         val format = DownloadFormatPreset.AudioMp3
-                        CopiedLinkBar(format, { submitted.add(format) }, { dismissals++ })
+                        CopiedLinkCard(format, { submitted.add(format) }, { choices++ }, { dismissals++ })
                     }
                 }
             }
         }
-        composeRule.onNodeWithText("Copied link").assertIsDisplayed()
-        composeRule.onNodeWithText("Audio · MP3").assertIsDisplayed()
+        composeRule.onNodeWithText("Download the link you copied?").assertIsDisplayed()
+        composeRule.onNodeWithText("Saves as Audio · MP3").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Dismiss").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.runOnIdle {
             assertEquals(1, dismissals)
+            assertEquals(0, submitted.size)
+        }
+        composeRule.onNodeWithText("Choose format").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, choices)
             assertEquals(0, submitted.size)
         }
         composeRule.onNodeWithText("Download").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
@@ -221,7 +256,7 @@ class DownloadsScreenTest {
                             onPause = { paused.add(it) },
                             onResume = { retried.add(it) },
                             onCancel = { cancelled.add(it) },
-                            onDelete = {},
+                            onDelete = { deleted.add(it) },
                             onOpen = {},
                             onPaste = { state.value = state.value.copy(sourceUrl = sourceUrl, pasted = true) },
                         )

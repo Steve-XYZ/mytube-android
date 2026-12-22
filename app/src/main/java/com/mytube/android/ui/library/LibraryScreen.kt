@@ -1,15 +1,31 @@
 package com.mytube.android.ui.library
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.res.painterResource
+import com.mytube.android.data.browser.Bookmark
+import com.mytube.android.data.browser.HistoryEntry
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -24,12 +40,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,14 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -67,16 +81,22 @@ import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.ui.components.CompletedMediaRow
 import com.mytube.android.ui.components.EmptyStateCard
-import com.mytube.android.ui.components.ItemActions
+import com.mytube.android.ui.theme.Motion
 import java.text.DateFormat
 import java.util.Date
 
-private enum class MediaFilter(val label: Int) {
+private enum class LibraryFilter(val label: Int) {
     All(R.string.library_all),
     Videos(R.string.library_videos),
     Audio(R.string.library_audio),
+    Images(R.string.library_images),
     Playlists(R.string.library_playlists),
+    Bookmarks(R.string.library_bookmarks),
+    History(R.string.library_history),
 }
+
+// All is an overview. Each section opens its own filter for the rest.
+private const val PreviewCount = 3
 
 private fun playlistLink(url: String): Boolean {
     val uri = url.toUri()
@@ -90,11 +110,31 @@ fun LibraryScreen(
     viewModel: LibraryViewModel,
     onOpenUrl: (String) -> Unit,
     onOpenDownload: (DownloadTask) -> Unit,
+    onShareDownload: (DownloadTask) -> Unit = {},
+    onUndo: (String, () -> Unit) -> Unit = { _, _ -> },
+    onBrowse: () -> Unit = {},
+    reselected: Flow<*> = emptyFlow<Unit>(),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val bookmarkRemoved = stringResource(R.string.notice_bookmark_removed)
+    val historyRemoved = stringResource(R.string.notice_history_removed)
     LibraryContent(
-        uiState, onOpenUrl, onOpenDownload, viewModel::removeDownload,
-        viewModel::removeBookmark, viewModel::clearHistory, viewModel::deleteHistoryEntry,
+        uiState = uiState,
+        onOpenUrl = onOpenUrl,
+        onOpenDownload = onOpenDownload,
+        onShareDownload = onShareDownload,
+        onRemoveDownload = viewModel::removeDownload,
+        onRemoveBookmark = { bookmark ->
+            viewModel.removeBookmark(bookmark.url)
+            onUndo(bookmarkRemoved) { viewModel.restoreBookmark(bookmark) }
+        },
+        onClearHistory = viewModel::clearHistory,
+        onDeleteHistory = { entry ->
+            viewModel.deleteHistoryEntry(entry.url)
+            onUndo(historyRemoved) { viewModel.restoreHistoryEntry(entry) }
+        },
+        onBrowse = onBrowse,
+        reselected = reselected,
     )
 }
 
@@ -103,226 +143,271 @@ internal fun LibraryContent(
     uiState: LibraryUiState,
     onOpenUrl: (String) -> Unit,
     onOpenDownload: (DownloadTask) -> Unit,
+    onShareDownload: (DownloadTask) -> Unit,
     onRemoveDownload: (String) -> Unit,
-    onRemoveBookmark: (String) -> Unit,
+    onRemoveBookmark: (Bookmark) -> Unit,
     onClearHistory: () -> Unit,
-    onDeleteHistory: (String) -> Unit,
+    onDeleteHistory: (HistoryEntry) -> Unit,
+    onBrowse: () -> Unit,
+    reselected: Flow<*> = emptyFlow<Unit>(),
 ) {
-    var filter by rememberSaveable { mutableStateOf(MediaFilter.All) }
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.All) }
     var query by rememberSaveable { mutableStateOf("") }
+    var confirmClear by remember { mutableStateOf(false) }
     val term = query.trim()
-    val playlists = filter == MediaFilter.Playlists
     val media = remember(uiState.downloads, filter, term) {
         uiState.downloads.filter { item ->
             val audio = item.formatPreset.audioOnly || item.outputMimeType?.startsWith("audio/") == true
             val image = item.formatPreset == DownloadFormatPreset.ImageOriginal ||
                 item.outputMimeType?.startsWith("image/") == true
             val matches = when (filter) {
-                MediaFilter.All -> true
-                MediaFilter.Audio -> audio
-                MediaFilter.Videos -> !audio && !image
-                MediaFilter.Playlists -> false
+                LibraryFilter.All -> true
+                LibraryFilter.Audio -> audio
+                LibraryFilter.Images -> image
+                LibraryFilter.Videos -> !audio && !image
+                else -> false
             }
             matches && (item.title.contains(term, true) || item.fileName?.contains(term, true) == true)
         }
     }
     val bookmarks = remember(uiState.bookmarks, filter, term) {
-        when {
-            playlists -> uiState.bookmarks.filter {
-                playlistLink(it.url) && (it.title.contains(term, true) || it.url.contains(term, true))
-            }
-            filter == MediaFilter.All && term.isEmpty() -> uiState.bookmarks
+        when (filter) {
+            LibraryFilter.All, LibraryFilter.Bookmarks -> uiState.bookmarks
+            LibraryFilter.Playlists -> uiState.bookmarks.filter { playlistLink(it.url) }
             else -> emptyList()
-        }
+        }.filter { it.title.contains(term, true) || it.url.contains(term, true) }
     }
-    val showHistory = filter == MediaFilter.All && term.isEmpty() && uiState.history.isNotEmpty()
-    val count = uiState.downloads.size
+    val history = remember(uiState.history, filter, term) {
+        if (filter == LibraryFilter.All || filter == LibraryFilter.History) {
+            uiState.history.filter { it.title.contains(term, true) || it.url.contains(term, true) }
+        } else emptyList()
+    }
+    // Searching shows every match. Browsing All shows a preview.
+    val preview = filter == LibraryFilter.All && term.isEmpty()
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
+    val listState = rememberLazyListState()
+    fun choose(option: LibraryFilter) {
+        filter = option
+        focus.clearFocus()
+        listState.requestScrollToItem(0)
+    }
+    // A drag cancels the scroll. In its own coroutine, that does not stop the collecting.
+    LaunchedEffect(Unit) { reselected.collect { launch { listState.animateScrollToItem(0) } } }
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 9.dp, bottom = 20.dp),
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        item {
-            Column(Modifier.padding(bottom = 13.dp)) {
+        item(key = "header") {
+            Column(Modifier.background(colors.surface)) {
                 Text(
-                    stringResource(R.string.library_title), Modifier.semantics { heading() },
-                    fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold,
+                    stringResource(R.string.library_title),
+                    Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).semantics { heading() },
+                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    stringResource(R.string.library_downloaded_media) + " · " +
-                        pluralStringResource(R.plurals.library_count, count, count),
-                    Modifier.padding(top = 3.dp), fontSize = 14.sp, lineHeight = 20.sp,
-                    color = colors.onSurfaceVariant, letterSpacing = 0.sp,
-                )
-                FlowRow(
-                    Modifier.padding(top = 8.dp, bottom = 5.dp).selectableGroup(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    MediaFilter.entries.forEach { option ->
-                        val active = filter == option
-                        Box(
-                            Modifier.heightIn(min = 48.dp).selectable(active, role = Role.Tab) {
-                                filter = option
-                                focus.clearFocus()
-                            },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                stringResource(option.label),
-                                modifier = Modifier.then(
-                                    if (active) Modifier.background(colors.primaryContainer, CircleShape)
-                                    else Modifier.border(1.dp, colors.outlineVariant, CircleShape),
-                                ).padding(horizontal = 13.dp, vertical = 7.dp),
-                                fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
-                                color = if (active) colors.onPrimaryContainer else colors.onSurface,
-                            )
-                        }
-                    }
-                }
-                val hint = stringResource(if (playlists) R.string.playlist_links else R.string.library_search)
-                var focused by remember { mutableStateOf(false) }
-                BasicTextField(
-                    value = query, onValueChange = { query = it },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = hint }
-                        .onFocusChanged { focused = it.isFocused },
-                    textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp),
-                    cursorBrush = SolidColor(colors.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
-                    decorationBox = { editor ->
-                        Box(contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier.matchParentSize().padding(vertical = 4.dp)
-                                    .border(1.dp, if (focused) colors.primary else colors.outlineVariant, RoundedCornerShape(8.dp)),
-                            )
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Default.Search, null, Modifier.size(22.dp), colors.onSurfaceVariant)
-                                Box(Modifier.weight(1f).padding(horizontal = 9.dp, vertical = 10.dp)) {
-                                    if (query.isEmpty()) Text(hint, fontSize = 16.sp, color = colors.onSurfaceVariant, letterSpacing = 0.sp)
-                                    editor()
-                                }
-                                if (query.isNotEmpty()) {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(Icons.Default.Close, stringResource(R.string.library_clear_search))
-                                    }
-                                }
-                            }
-                        }
-                    },
-                )
+                Box(Modifier.padding(horizontal = 16.dp)) { SearchField(query, { query = it }) { focus.clearFocus() } }
+                Spacer(Modifier.height(4.dp))
+                FilterChips(filter, ::choose)
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider(color = colors.outlineVariant)
             }
         }
-        if (media.isEmpty() && bookmarks.isEmpty() && !showHistory) {
-            item {
-                val empty = filter == MediaFilter.All && term.isEmpty()
-                EmptyStateCard(
-                    title = stringResource(when {
-                        empty -> R.string.library_empty_title
-                        playlists && term.isEmpty() -> R.string.library_no_playlists
-                        else -> R.string.library_no_results
-                    }),
-                    body = stringResource(when {
-                        empty -> R.string.library_empty_body
-                        playlists && term.isEmpty() -> R.string.library_playlist_hint
-                        else -> R.string.library_adjust_search
-                    }),
-                    icon = Icons.AutoMirrored.Filled.List,
-                )
+        if (media.isEmpty() && bookmarks.isEmpty() && history.isEmpty() && !uiState.loading) {
+            item(key = "empty:$filter:${term.isEmpty()}") {
+                Box(Modifier.animateItem()) {
+                    if (term.isNotEmpty()) {
+                        EmptyStateCard(
+                            title = stringResource(R.string.library_no_results),
+                            body = stringResource(R.string.library_adjust_search),
+                            icon = rememberVectorPainter(Icons.Default.Search),
+                        )
+                    } else {
+                        val (title, body) = when (filter) {
+                            LibraryFilter.All -> R.string.library_empty_title to R.string.library_empty_body
+                            LibraryFilter.Playlists -> R.string.library_no_playlists to R.string.library_playlist_hint
+                            LibraryFilter.Bookmarks -> R.string.library_no_bookmarks to R.string.library_bookmark_hint
+                            LibraryFilter.History -> R.string.library_no_history to R.string.library_history_hint
+                            LibraryFilter.Videos -> R.string.library_no_videos to R.string.library_media_hint
+                            LibraryFilter.Audio -> R.string.library_no_audio to R.string.library_media_hint
+                            LibraryFilter.Images -> R.string.library_no_images to R.string.library_images_hint
+                        }
+                        EmptyStateCard(
+                            title = stringResource(title),
+                            body = stringResource(body),
+                            icon = painterResource(R.drawable.ic_library),
+                            action = stringResource(R.string.library_browse) to onBrowse,
+                        )
+                    }
+                }
             }
         }
         items(media, key = { "download:${it.id}" }) { download ->
-            CompletedMediaRow(
-                download, library = true,
-                onOpen = { onOpenDownload(download) }, onRemove = { onRemoveDownload(download.id) },
-            )
+            Box(Modifier.animateItem().padding(horizontal = 16.dp)) {
+                CompletedMediaRow(
+                    download, library = true,
+                    onOpen = { onOpenDownload(download) }, onRemove = { onRemoveDownload(download.id) },
+                    onShare = { onShareDownload(download) }, onOpenSource = { onOpenUrl(download.sourceUrl) },
+                )
+            }
         }
 
         if (bookmarks.isNotEmpty()) {
-            item {
+            item(key = "bookmarks") {
                 SectionTitle(
-                    title = stringResource(if (playlists) R.string.playlist_links else R.string.library_bookmarks),
-                    count = bookmarks.size,
-                )
+                    stringResource(if (filter == LibraryFilter.Playlists) R.string.playlist_links else R.string.library_bookmarks),
+                    bookmarks.size, Modifier.animateItem(),
+                ) {
+                    if (preview && bookmarks.size > PreviewCount) SeeAll { choose(LibraryFilter.Bookmarks) }
+                }
             }
             items(
-                items = bookmarks,
+                items = if (preview) bookmarks.take(PreviewCount) else bookmarks,
                 key = { bookmark -> "bookmark:${bookmark.url}" },
             ) { bookmark ->
-                LibraryEntryCard(
+                LinkRow(
                     title = bookmark.title,
-                    removeLabel = stringResource(R.string.library_remove_bookmark, bookmark.title),
                     url = bookmark.url,
-                    leadingIcon = {
-                        Icon(
-                            Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
+                    icon = R.drawable.ic_star,
+                    removeLabel = stringResource(R.string.library_remove_bookmark, bookmark.title),
                     onOpen = { onOpenUrl(bookmark.url) },
-                    onDelete = { onRemoveBookmark(bookmark.url) },
+                    onRemove = { onRemoveBookmark(bookmark) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
 
-        if (showHistory) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    SectionTitle(
-                        title = stringResource(R.string.library_history),
-                        count = uiState.history.size,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = onClearHistory) {
+        if (history.isNotEmpty()) {
+            item(key = "history") {
+                SectionTitle(stringResource(R.string.library_history), history.size, Modifier.animateItem()) {
+                    if (preview && history.size > PreviewCount) SeeAll { choose(LibraryFilter.History) }
+                    // Offer this only where the whole list is on screen, not beside a search result.
+                    else if (term.isEmpty()) TextButton(onClick = { confirmClear = true }) {
                         Text(stringResource(R.string.library_clear_history))
                     }
                 }
             }
             items(
-                items = uiState.history,
+                items = if (preview) history.take(PreviewCount) else history,
                 key = { historyEntry -> "history:${historyEntry.url}" },
-            ) { historyEntry ->
-                val resources = LocalResources.current
-                val visited = remember(historyEntry.visitedAt) {
-                    DateFormat.getDateTimeInstance(
-                        DateFormat.MEDIUM,
-                        DateFormat.SHORT,
-                    ).format(Date(historyEntry.visitedAt))
+            ) { entry ->
+                val visited = remember(entry.visitedAt) {
+                    DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.visitedAt))
                 }
-                LibraryEntryCard(
-                    title = historyEntry.title,
-                    removeLabel = stringResource(R.string.library_remove_history, historyEntry.title),
-                    url = historyEntry.url,
-                    supportingText = "$visited · ${
-                        resources.getQuantityString(
-                            R.plurals.library_visits,
-                            historyEntry.visitCount,
-                            historyEntry.visitCount,
-                        )
-                    }",
-                    onOpen = { onOpenUrl(historyEntry.url) },
-                    onDelete = { onDeleteHistory(historyEntry.url) },
+                LinkRow(
+                    title = entry.title,
+                    url = entry.url,
+                    supportingText = "$visited · " +
+                        pluralStringResource(R.plurals.library_visits, entry.visitCount, entry.visitCount),
+                    removeLabel = stringResource(R.string.library_remove_history, entry.title),
+                    onOpen = { onOpenUrl(entry.url) },
+                    onRemove = { onDeleteHistory(entry) },
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
+    }
+    if (confirmClear) {
+        val count = uiState.history.size
+        AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(stringResource(R.string.library_clear_title)) },
+            text = { Text(pluralStringResource(R.plurals.library_clear_message, count, count)) },
+            dismissButton = {
+                TextButton(onClick = { confirmClear = false }) {
+                    Text(stringResource(R.string.action_cancel), color = colors.onSurface)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClear = false
+                    onClearHistory()
+                }) { Text(stringResource(R.string.library_clear_confirm), color = MaterialTheme.colorScheme.error) }
+            },
+        )
+    }
+}
 
-        item {
-            androidx.compose.foundation.layout.Spacer(
-                modifier = Modifier.height(20.dp),
+@Composable
+private fun FilterChips(filter: LibraryFilter, onSelect: (LibraryFilter) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    // One scrolling line. Wrapping seven filters would push the media itself off a small screen.
+    val scroll = rememberScrollState()
+    val centers = remember { mutableStateMapOf<LibraryFilter, Int>() }
+    val center = centers[filter]
+    LaunchedEffect(center, scroll.viewportSize) {
+        // Keep neighbours visible on both sides, so it is clear that the row goes on.
+        if (center != null) scroll.animateScrollTo(center - scroll.viewportSize / 2, tween(Motion.Enter))
+    }
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 16.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        LibraryFilter.entries.forEach { option ->
+            val active = filter == option
+            val fill by animateColorAsState(
+                if (active) colors.primaryContainer else colors.primaryContainer.copy(alpha = 0f), label = "chip",
             )
+            Box(
+                Modifier.heightIn(min = 48.dp)
+                    .onPlaced { centers[option] = it.positionInParent().x.toInt() + it.size.width / 2 }
+                    .selectable(active, interactionSource = null, indication = null, role = Role.Tab) { onSelect(option) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    stringResource(option.label),
+                    modifier = Modifier.background(fill, CircleShape)
+                        .border(1.dp, if (active) colors.primary.copy(alpha = 0.5f) else colors.outlineVariant, CircleShape)
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    fontSize = 14.sp, lineHeight = 18.sp, letterSpacing = 0.sp,
+                    color = if (active) colors.onPrimaryContainer else colors.onSurface,
+                )
+            }
         }
     }
+}
+
+@Composable
+private fun SearchField(query: String, onChange: (String) -> Unit, onDone: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val hint = stringResource(R.string.library_search)
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    BasicTextField(
+        value = query, onValueChange = onChange,
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp).semantics { contentDescription = hint }
+            .onFocusChanged { focused = it.isFocused },
+        textStyle = TextStyle(color = colors.onSurface, fontSize = 16.sp),
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { onDone() }),
+        decorationBox = { editor ->
+            Row(
+                Modifier.fillMaxWidth().background(colors.background, shape)
+                    .border(1.dp, if (focused) colors.primary else colors.outlineVariant, shape)
+                    .heightIn(min = 48.dp).padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Default.Search, null, Modifier.size(22.dp), colors.onSurfaceVariant)
+                Box(Modifier.weight(1f).padding(horizontal = 9.dp, vertical = 10.dp)) {
+                    if (query.isEmpty()) Text(hint, fontSize = 16.sp, color = colors.onSurfaceVariant, letterSpacing = 0.sp)
+                    editor()
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onChange("") }) {
+                        Icon(Icons.Default.Close, stringResource(R.string.library_clear_search))
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SeeAll(onClick: () -> Unit) {
+    TextButton(onClick = onClick) { Text(stringResource(R.string.library_see_all)) }
 }
 
 @Composable
@@ -330,74 +415,58 @@ private fun SectionTitle(
     title: String,
     count: Int,
     modifier: Modifier = Modifier,
+    action: @Composable () -> Unit,
 ) {
-    Text(
-        text = "$title · $count",
-        modifier = modifier.padding(vertical = 8.dp).semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.SemiBold,
-    )
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "$title · $count",
+            modifier = Modifier.weight(1f).semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+        )
+        action()
+    }
 }
 
+/** Tap to open. Removing is quick because it can be undone. */
 @Composable
-private fun LibraryEntryCard(
+private fun LinkRow(
     title: String,
     url: String,
     removeLabel: String,
-    supportingText: String? = null,
-    leadingIcon: (@Composable () -> Unit)? = null,
     onOpen: () -> Unit,
-    onDelete: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+    supportingText: String? = null,
+    icon: Int? = null,
 ) {
-    val open = stringResource(R.string.downloads_open)
-    Card(
-        onClick = onOpen,
-        modifier = Modifier.fillMaxWidth().semantics { onClick(label = open, action = null) },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(shape).background(colors.surface)
+            .clickable(onClickLabel = stringResource(R.string.downloads_open), role = Role.Button, onClick = onOpen)
+            .padding(start = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            leadingIcon?.invoke()
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = if (leadingIcon == null) 0.dp else 12.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = url,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                supportingText?.let {
-                    Text(
-                        text = it,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
+        if (icon != null) Icon(painterResource(icon), null, Modifier.padding(end = 12.dp).size(20.dp), tint = colors.primary)
+        Column(Modifier.weight(1f)) {
+            Text(
+                title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium,
+            )
+            Text(
+                url, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            )
+            if (supportingText != null) {
+                Text(supportingText, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-        Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
-            ItemActions(
-                title = title,
-                primary = R.string.downloads_open to onOpen,
-                primaryIsCardAction = true,
-                secondaryLabel = R.string.action_remove,
-                secondaryDescription = removeLabel,
-                confirmRemoval = false,
-                onSecondary = onDelete,
-            )
+        IconButton(onClick = onRemove) {
+            Icon(Icons.Default.Close, removeLabel, Modifier.size(20.dp), tint = colors.onSurfaceVariant)
         }
     }
 }

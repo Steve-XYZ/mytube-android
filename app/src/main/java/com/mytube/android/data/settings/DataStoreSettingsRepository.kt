@@ -33,7 +33,6 @@ class DataStoreSettingsRepository(
         }
         .map { preferences ->
             AppSettings(
-                roomySettings = preferences[RoomySettingsKey] ?: false,
                 suggestCopiedLinks = preferences[SuggestCopiedLinksKey] ?: true,
                 themeMode = preferences[ThemeKey]
                     ?.let { stored -> ThemeMode.entries.firstOrNull { it.name == stored } }
@@ -50,10 +49,6 @@ class DataStoreSettingsRepository(
                     ?: DownloadFormatPreset.Video720p,
             )
         }
-
-    override suspend fun setRoomySettings(enabled: Boolean) {
-        dataStore.edit { it[RoomySettingsKey] = enabled }
-    }
 
     override suspend fun setSuggestCopiedLinks(enabled: Boolean) {
         dataStore.edit { it[SuggestCopiedLinksKey] = enabled }
@@ -81,7 +76,6 @@ class DataStoreSettingsRepository(
     }
 
     private companion object {
-        val RoomySettingsKey = booleanPreferencesKey("roomy_settings")
         val SuggestCopiedLinksKey = booleanPreferencesKey("suggest_copied_links")
         val ThemeKey = stringPreferencesKey("theme")
         val BlockThirdPartyCookiesKey = booleanPreferencesKey("block_third_party_cookies")

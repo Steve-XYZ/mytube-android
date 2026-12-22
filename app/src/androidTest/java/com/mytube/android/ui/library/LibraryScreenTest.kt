@@ -10,6 +10,9 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasSetTextAction
 import com.mytube.android.data.browser.Bookmark
@@ -23,6 +26,7 @@ import com.mytube.android.ui.theme.MyTubeTheme
 import com.mytube.android.ui.theme.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -54,9 +58,11 @@ class LibraryScreenTest {
             }
         }
         composeRule.onNodeWithText(image.title).performClick()
+        composeRule.onNodeWithContentDescription("More options for Night sky").performClick()
         composeRule.onNodeWithContentDescription("Remove download Night sky").performClick()
         composeRule.onNodeWithText("Remove from MyTube?").assertIsDisplayed()
         composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithContentDescription("More options for Night sky").performClick()
         composeRule.onNodeWithContentDescription("Remove download Night sky").performClick()
         composeRule.onNode(hasText("Remove") and hasAnyAncestor(isDialog())).performClick()
         composeRule.onNodeWithText("Your library is empty").assertIsDisplayed()
@@ -82,13 +88,51 @@ class LibraryScreenTest {
                 LibraryScreen(model, onOpenUrl = { opened.add(it) }, onOpenDownload = { error("Unexpected media") })
             }
         }
-        composeRule.onNodeWithText("Playlists").performClick()
+        composeRule.onNodeWithText("Playlists").performScrollTo().performClick()
         composeRule.onNodeWithText("Other").assertDoesNotExist()
         composeRule.onNode(hasSetTextAction()).performTextInput("missing")
-        composeRule.onNodeWithText("No matching media").assertIsDisplayed()
+        composeRule.onNodeWithText("Nothing matches").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Clear search").performClick()
         composeRule.onNodeWithText("Local mix").performClick()
         composeRule.runOnIdle { assertEquals(listOf(playlist), opened) }
+    }
+
+    @Test
+    fun removingABookmarkCanBeUndoneAndClearingHistoryAsksFirst() {
+        val bookmark = Bookmark("https://example.org/saved", "Saved page", createdAt = 1)
+        val visit = HistoryEntry("https://example.org/seen", "Seen page", visitedAt = 1, visitCount = 4)
+        val model = LibraryViewModel(StubBrowserRepository(listOf(bookmark), listOf(visit)), StubDownloadRepository())
+        var undo: (() -> Unit)? = null
+        composeRule.setContent {
+            MyTubeTheme(ThemeMode.Light) {
+                LibraryScreen(model, onOpenUrl = {}, onOpenDownload = {}, onUndo = { _, action -> undo = action })
+            }
+        }
+        composeRule.onNodeWithContentDescription("Remove bookmark Saved page").performClick()
+        composeRule.onNodeWithText("Saved page").assertDoesNotExist()
+        composeRule.runOnIdle { requireNotNull(undo).invoke() }
+        composeRule.onNodeWithText("Saved page").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Clear").performClick()
+        composeRule.onNodeWithText("Cancel").performClick()
+        composeRule.onNodeWithText("Seen page").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear").performClick()
+        composeRule.onNodeWithText("Clear history").performClick()
+        composeRule.onNodeWithText("Seen page").assertDoesNotExist()
+        composeRule.onNodeWithText("Saved page").assertIsDisplayed()
+    }
+
+    @Test
+    fun allShowsAPreviewAndSeeAllOpensTheFullList() {
+        val saved = (1..5).map { Bookmark("https://example.org/$it", "Page $it", createdAt = it.toLong()) }
+        val model = LibraryViewModel(StubBrowserRepository(saved, emptyList()), StubDownloadRepository())
+        composeRule.setContent {
+            MyTubeTheme(ThemeMode.Light) { LibraryScreen(model, onOpenUrl = {}, onOpenDownload = {}) }
+        }
+        composeRule.onNodeWithText("Page 4").assertDoesNotExist()
+        composeRule.onNodeWithText("See all").performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToKey("bookmark:https://example.org/5")
+        composeRule.onNodeWithText("Page 5").assertIsDisplayed()
     }
 
     @Test
@@ -161,7 +205,9 @@ private class StubBrowserRepository(
     override fun observeBookmarks(): Flow<List<Bookmark>> = bookmarkFlow
     override suspend fun recordVisit(url: String, title: String) = Unit
     override suspend fun addBookmark(url: String, title: String) = Unit
-    override suspend fun removeBookmark(url: String) = Unit
+    override suspend fun removeBookmark(url: String) = bookmarkFlow.update { all -> all.filterNot { it.url == url } }
     override suspend fun deleteHistoryEntry(url: String) = Unit
-    override suspend fun clearHistory() = Unit
+    override suspend fun clearHistory() = historyFlow.update { emptyList() }
+    override suspend fun restoreBookmark(bookmark: Bookmark) = bookmarkFlow.update { it + bookmark }
+    override suspend fun restoreHistoryEntry(entry: HistoryEntry) = historyFlow.update { it + entry }
 }

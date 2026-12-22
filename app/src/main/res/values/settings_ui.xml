@@ -1,14 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_system_default">%1$s (Default)</string>
-    <string name="settings_theme_label">%1$s theme</string>
     <string name="settings_format_label">Default format</string>
     <string name="settings_storage_location">Files are saved to %1$s/%2$s</string>
     <string name="settings_storage_usage">%1$s of %2$s used</string>
     <string name="settings_storage_loading">Checking device storage…</string>
     <string name="settings_storage_unavailable">Device storage unavailable</string>
-    <string name="settings_advanced">Advanced Features</string>
+    <string name="settings_browsing">Browsing</string>
+    <string name="settings_privacy">Privacy</string>
     <string name="settings_gallery_hint">Scan for images only when requested</string>
-    <string name="roomy_settings">Larger touch targets</string>
-    <string name="roomy_settings_hint">Keep theme and format choices spaced farther apart.</string>
 </resources>

@@ -54,6 +54,17 @@ class RoomBrowserRepository(
         dao.clearHistory()
     }
 
+    override suspend fun restoreBookmark(bookmark: Bookmark) {
+        dao.upsertBookmark(bookmark)
+    }
+
+    // A visit recorded after the removal has the newer title and time. Keep those and add the old count.
+    override suspend fun restoreHistoryEntry(entry: HistoryEntry) {
+        historyWriteMutex.withLock {
+            if (dao.insertHistory(entry) == -1L) dao.addHistoryVisits(entry.url, entry.visitCount)
+        }
+    }
+
     private companion object {
         const val MaxHistoryEntries = 500
     }

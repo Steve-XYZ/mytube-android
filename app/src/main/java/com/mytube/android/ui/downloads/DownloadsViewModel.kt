@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
+import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.data.download.isTerminal
 import com.mytube.android.data.settings.SettingsRepository
@@ -12,11 +13,13 @@ import com.mytube.android.download.DownloadQueueController
 import com.mytube.android.download.DownloadSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -30,6 +33,8 @@ data class DownloadsUiState(
     val formatPreset: DownloadFormatPreset = DownloadFormatPreset.Video720p,
     val isSubmitting: Boolean = false,
     val sharedRequestId: Long? = null,
+    // Nothing has been read yet. Showing an empty state now would flash a false message.
+    val loading: Boolean = false,
 ) {
     val duplicate = sourceUrl.isNotEmpty() && downloads.isNotEmpty() &&
         DownloadSource.normalize(sourceUrl)?.let { url ->
@@ -41,7 +46,6 @@ private data class DownloadInputState(
     val pasted: Boolean = false,
     val sourceUrl: String = "",
     val selectedFormat: DownloadFormatPreset? = null,
-    val refererUrl: String? = null,
     val isSubmitting: Boolean = false,
     val sharedRequestId: Long? = null,
 ) {
@@ -54,12 +58,32 @@ class DownloadsViewModel(
     private val settingsRepository: SettingsRepository,
 ) : ViewModel() {
     private val inputState = MutableStateFlow(DownloadInputState())
-    // Do not start observing Room or queue progress on the Browser screen.
     val canPasteNow get() = inputState.value.canPaste
     val canPaste = inputState.map { it.canPaste }
         .distinctUntilChanged()
     private val messageChannel = Channel<String>(Channel.BUFFERED)
     val messages = messageChannel.receiveAsFlow()
+
+    // The navigation bar is on every screen, so expose only what it needs. Progress ticks
+    // must not recompose the browser.
+    val activeCount = repository.observeDownloads()
+        .map { tasks -> tasks.count { it.state == DownloadState.Running || it.state == DownloadState.Queued } }
+        .distinctUntilChanged()
+
+    /** Downloads which end while this is collected. Anything already finished is never replayed. */
+    val finished: Flow<DownloadTask> = flow {
+        var ended: Set<String>? = null
+        repository.observeDownloads().collect { tasks ->
+            // A small image can be queued and saved between two reads, so its first sighting counts too.
+            val before = ended
+            ended = tasks.filter { it.state.isTerminal }.mapTo(mutableSetOf(), DownloadTask::id)
+            if (before != null) {
+                tasks.filter {
+                    it.id !in before && (it.state == DownloadState.Completed || it.state == DownloadState.Failed)
+                }.forEach { emit(it) }
+            }
+        }
+    }
 
     val uiState = combine(
         repository.observeDownloads(),
@@ -77,7 +101,7 @@ class DownloadsViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = DownloadsUiState(),
+        initialValue = DownloadsUiState(loading = true),
     )
 
     fun preparePaste(url: String): Boolean {
@@ -95,22 +119,12 @@ class DownloadsViewModel(
                 pasted = false,
                 sourceUrl = value,
                 sharedRequestId = sharedRequestId,
-                selectedFormat = it.selectedFormat?.takeIf(DownloadFormatPreset::userSelectable),
-                refererUrl = null,
             )
         }
     }
 
     fun selectFormat(preset: DownloadFormatPreset) {
         inputState.update { it.copy(selectedFormat = preset) }
-    }
-
-    fun prepareImage(sourceUrl: String, refererUrl: String) {
-        inputState.value = DownloadInputState(
-            sourceUrl = sourceUrl,
-            selectedFormat = DownloadFormatPreset.ImageOriginal,
-            refererUrl = refererUrl,
-        )
     }
 
     fun enqueue(
@@ -132,7 +146,7 @@ class DownloadsViewModel(
                 coordinator.enqueue(
                     sourceUrl = normalized,
                     formatPreset = formatPreset,
-                    refererUrl = submission.refererUrl,
+                    refererUrl = null,
                 )
             }.onSuccess {
                 // An edit or a second share (even of the same URL) belongs to the next request.
@@ -144,7 +158,7 @@ class DownloadsViewModel(
         }
     }
 
-    // Confirmed links are independent of Quick Add, including a pending Share or image draft.
+    // Confirmed links are independent of Quick add, including a pending Share.
     // Read the current queue only on confirmation. uiState can be stale while offscreen.
     internal fun enqueueConfirmed(
         source: String,
@@ -157,6 +171,34 @@ class DownloadsViewModel(
             onResult("This link or format is unavailable.")
             return
         }
+        submit(url, format, null, fileName, onResult) { task ->
+            "This format is already in Downloads.".takeIf { !task.state.isTerminal && task.formatPreset == format }
+        }
+    }
+
+    /** An image has one format, so there is nothing to review before saving it. */
+    fun enqueueImage(source: String, pageUrl: String, onResult: (String?) -> Unit) {
+        val url = DownloadSource.normalize(source)
+        if (url == null) {
+            onResult("This image can't be saved.")
+            return
+        }
+        // Small images finish within a second, so also catch a repeated tap after completion.
+        submit(url, DownloadFormatPreset.ImageOriginal, pageUrl, null, onResult) { task ->
+            "This image is already in Downloads.".takeIf {
+                task.state != DownloadState.Failed && task.state != DownloadState.Cancelled
+            }
+        }
+    }
+
+    private fun submit(
+        url: String,
+        format: DownloadFormatPreset,
+        refererUrl: String?,
+        fileName: String?,
+        onResult: (String?) -> Unit,
+        conflict: (DownloadTask) -> String?,
+    ) {
         val input = inputState.value
         if (input.isSubmitting || !inputState.compareAndSet(input, input.copy(isSubmitting = true))) {
             onResult("Another download is being added. Try again.")
@@ -164,15 +206,10 @@ class DownloadsViewModel(
         }
         viewModelScope.launch {
             val error = try {
-                val duplicate = repository.observeDownloads().first().any {
-                    !it.state.isTerminal && it.sourceUrl == url && it.formatPreset == format
-                }
-                if (duplicate) {
-                    "This format is already in Downloads."
-                } else {
-                    coordinator.enqueue(url, format, null, fileName)
-                    null
-                }
+                val duplicate = repository.observeDownloads().first()
+                    .firstNotNullOfOrNull { task -> if (task.sourceUrl == url) conflict(task) else null }
+                if (duplicate == null) coordinator.enqueue(url, format, refererUrl, fileName)
+                duplicate
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -192,8 +229,11 @@ class DownloadsViewModel(
         if (!coordinator.resume(id)) "The download could not be resumed." else null
     }
 
-    fun cancel(id: String) = perform {
-        if (!coordinator.cancel(id)) "The download could not be cancelled." else null
+    fun cancel(id: String, onCancelled: () -> Unit = {}) = perform {
+        if (coordinator.cancel(id)) {
+            onCancelled()
+            null
+        } else "The download could not be cancelled."
     }
 
     fun delete(id: String) = perform {

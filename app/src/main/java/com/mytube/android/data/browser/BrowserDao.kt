@@ -25,7 +25,10 @@ interface BrowserDao {
     suspend fun updateHistoryVisit(url: String, title: String, visitedAt: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
-    suspend fun insertHistory(entry: HistoryEntry)
+    suspend fun insertHistory(entry: HistoryEntry): Long
+
+    @Query("UPDATE history SET visitCount = visitCount + :visits WHERE url = :url")
+    suspend fun addHistoryVisits(url: String, visits: Int)
 
     @Query(
         """

@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class AppUiState(
-    val roomySettings: Boolean = false,
     val suggestCopiedLinks: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.System,
     val blockThirdPartyCookies: Boolean = true,
@@ -28,7 +27,6 @@ class AppViewModel(
     val uiState = settingsRepository.settings
         .map { settings ->
             AppUiState(
-                roomySettings = settings.roomySettings,
                 suggestCopiedLinks = settings.suggestCopiedLinks,
                 themeMode = settings.themeMode,
                 blockThirdPartyCookies = settings.blockThirdPartyCookies,
@@ -42,10 +40,6 @@ class AppViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = AppUiState(),
         )
-
-    fun setRoomySettings(enabled: Boolean) {
-        viewModelScope.launch { settingsRepository.setRoomySettings(enabled) }
-    }
 
     fun setSuggestCopiedLinks(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setSuggestCopiedLinks(enabled) }

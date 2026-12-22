@@ -3,7 +3,7 @@
     <string name="downloads_filter_all">All (%1$d)</string>
     <string name="downloads_filter_downloading">Downloading (%1$d)</string>
     <string name="downloads_filter_completed">Completed (%1$d)</string>
-    <string name="downloads_quick_add">Quick Add</string>
+    <string name="downloads_quick_add">Quick add</string>
     <string name="downloads_fhd">%1$s FHD</string>
     <string name="downloads_no_active">No downloads in progress</string>
     <string name="downloads_no_completed">No completed downloads</string>
@@ -12,4 +12,5 @@
     <string name="filter_active_short">Active\n(%1$d)</string>
     <string name="filter_completed_short">Done\n(%1$d)</string>
     <string name="downloads_missing_link">Enter or paste a link first.</string>
+    <string name="format_best_hint">No limit. Uses the most data.</string>
 </resources>

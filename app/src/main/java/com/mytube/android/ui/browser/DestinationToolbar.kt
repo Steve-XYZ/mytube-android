@@ -1,6 +1,20 @@
 package com.mytube.android.ui.browser
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,7 +43,6 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytube.android.R
+import com.mytube.android.ui.theme.Motion
 
 // This belongs to the active tab, never to a site. It cannot supply the origin or Copy target.
 internal class AddressDraft {
@@ -98,7 +112,7 @@ internal fun DestinationToolbar(
     onAddTab: (() -> Unit)? = null,
     canAddTab: Boolean = true,
     onCloseTab: (() -> Unit)? = null,
-    tabs: @Composable () -> Unit,
+    tabs: (@Composable () -> Unit)?,
 ) {
     val origin = requireNotNull(tab.committedOrigin ?: tab.openingOrigin())
     val address = requireNotNull(tab.url)
@@ -246,8 +260,13 @@ internal fun DestinationToolbar(
                     draft, address, Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                 ) { if (onSubmit(it)) collapse() }
             }
-            if (expanded) {
-                tabs()
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(tween(Motion.Enter, easing = Motion.Arrive)) + fadeIn(tween(Motion.Standard)),
+                exit = shrinkVertically(tween(Motion.Exit)) + fadeOut(tween(Motion.Quick)),
+            ) { Column {
+                // The address above already names a lone tab. A strip would say it twice.
+                tabs?.invoke()
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     IconButton(onClick = { collapse(); onHome() }) { Icon(Icons.Default.Home, "Home") }
                     IconButton(enabled = tab.canGoBack, onClick = { collapse(); onBack() }) {
@@ -260,11 +279,16 @@ internal fun DestinationToolbar(
                         if (tab.isLoading) Icon(painterResource(R.drawable.ic_stop), "Stop")
                         else Icon(Icons.Default.Refresh, "Reload")
                     }
+                    if (tabs == null && onAddTab != null) {
+                        IconButton(enabled = canAddTab, onClick = { collapse(); onAddTab() }) {
+                            Icon(Icons.Filled.Add, "New tab")
+                        }
+                    }
                     if (point != null) CopyAction { collapse(); onCopy() }
                     BookmarkAction(bookmarked, onBookmark)
                     if (onScan != null) GalleryAction { collapse(); onScan() }
                 }
-            }
+            } }
             HorizontalDivider(color = colors.outlineVariant)
         }
     }
@@ -291,12 +315,22 @@ private fun CopyAction(onCopy: () -> Unit) {
 @Composable
 internal fun BookmarkAction(bookmarked: Boolean, onBookmark: () -> Unit) {
     IconButton(onClick = onBookmark) {
-        Icon(
-            Icons.Default.Star,
-            if (bookmarked) "Remove bookmark" else "Add bookmark",
-            modifier = Modifier.size(20.dp),
-            tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        AnimatedContent(
+            targetState = bookmarked,
+            transitionSpec = {
+                (scaleIn(spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessMedium), initialScale = 0.5f) + fadeIn(tween(Motion.Quick)))
+                    .togetherWith(fadeOut(tween(Motion.Quick)))
+            },
+            label = "bookmark",
+        ) { saved ->
+            // Shape as well as colour tells the two states apart.
+            Icon(
+                painterResource(if (saved) R.drawable.ic_star else R.drawable.ic_star_outline),
+                if (saved) "Remove bookmark" else "Add bookmark",
+                modifier = Modifier.size(22.dp),
+                tint = if (saved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -312,9 +346,24 @@ internal fun GalleryAction(onScan: () -> Unit) {
 
 @Composable
 internal fun SiteDownloadAction(onDownload: () -> Unit) {
+    // This is the one action the whole page is about, and it appears while the user looks at
+    // the video. Arrive with a bounce and a single ring, then stay still.
+    val pop = remember { Animatable(0.4f) }
+    val ring = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMediumLow))
+        ring.animateTo(1f, tween(700, easing = Motion.Arrive))
+    }
     IconButton(onClick = onDownload) {
         Box(
-            Modifier.size(30.dp)
+            Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value }
+                .drawBehind {
+                    if (ring.value > 0f && ring.value < 1f) drawCircle(
+                        Color(0xFFFF384E).copy(alpha = 0.55f * (1f - ring.value)),
+                        radius = size.minDimension / 2 * (1f + 0.6f * ring.value),
+                    )
+                }
+                .size(34.dp)
                 .shadow(5.dp, CircleShape, ambientColor = Color.Red, spotColor = Color.Red)
                 .background(Brush.linearGradient(listOf(Color(0xFFFF384E), Color(0xFFD71E31))), CircleShape)
                 .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),

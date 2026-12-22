@@ -31,8 +31,6 @@ class DataStoreSettingsRepositoryTest {
         )
         val repository = DataStoreSettingsRepository(dataStore)
 
-        assertFalse(repository.settings.first().roomySettings)
-        repository.setRoomySettings(true)
         repository.setSuggestCopiedLinks(false)
         repository.setThemeMode(ThemeMode.Dark)
         repository.setBlockThirdPartyCookies(false)
@@ -49,7 +47,6 @@ class DataStoreSettingsRepositoryTest {
         }
 
         assertEquals(ThemeMode.Dark, settings.themeMode)
-        assertEquals(true, settings.roomySettings)
         assertFalse(settings.suggestCopiedLinks)
         assertFalse(settings.blockThirdPartyCookies)
         assertFalse(settings.saveBrowsingHistory)

@@ -146,8 +146,37 @@ class DownloadDatabaseTest {
         assertEquals(DownloadState.Queued, repository.get(task.id)?.state)
         assertTrue(repository.cancel(task.id))
         assertEquals(DownloadState.Cancelled, repository.get(task.id)?.state)
+        // Undo and Retry both queue a cancelled task again.
+        assertTrue(repository.resume(task.id))
+        assertEquals(DownloadState.Queued, repository.get(task.id)?.state)
+        assertTrue(repository.cancel(task.id))
         assertTrue(repository.delete(task.id))
         assertEquals(null, repository.get(task.id))
+    }
+
+    @Test
+    fun resumeKeepsProgressAndRetryStartsOver() = runTest {
+        val id = repository.create("https://example.com/video", DownloadFormatPreset.Video480p, null).id
+        assertTrue(repository.claimForRun(id, maxConcurrent = 2))
+        repository.updateProgress(id, 62, 83)
+        assertTrue(repository.pause(id))
+        assertTrue(repository.resume(id))
+        assertEquals(62, repository.get(id)?.progress)
+        assertEquals(null, repository.get(id)?.etaSeconds)
+        assertTrue(repository.claimForRun(id, maxConcurrent = 2))
+        assertTrue(repository.fail(id, "Test failure"))
+        assertTrue(repository.resume(id))
+        assertEquals(0, repository.get(id)?.progress)
+    }
+
+    @Test
+    fun resumedImageStartsOver() = runTest {
+        val id = repository.create("https://example.com/a.png", DownloadFormatPreset.ImageOriginal, null).id
+        assertTrue(repository.claimForRun(id, maxConcurrent = 2))
+        repository.updateProgress(id, 62, null)
+        assertTrue(repository.pause(id))
+        assertTrue(repository.resume(id))
+        assertEquals(0, repository.get(id)?.progress)
     }
 
     @Test

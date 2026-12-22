@@ -2,6 +2,16 @@ package com.mytube.android.ui.downloads
 
 import android.os.Environment
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.graphicsLayer
+import com.mytube.android.ui.theme.Motion
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,7 +59,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,23 +107,21 @@ internal fun BrowserDownloadSheet(
     submitting: Boolean = false,
     error: String? = null,
     onFormatChanged: () -> Unit = {},
+    finished: Boolean = false,
 ) = key(url) {
     val preferred = defaultFormat.takeIf { it.userSelectable } ?: DownloadFormatPreset.Video720p
     var video by remember { mutableStateOf(preferred.takeUnless { it.audioOnly } ?: DownloadFormatPreset.Video720p) }
     var audio by remember { mutableStateOf(preferred.audioOnly) }
     var fileName by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf(false) }
-    var advanced by remember { mutableStateOf(false) }
     val format = if (audio) DownloadFormatPreset.AudioMp3 else video
-    var showBest by remember { mutableStateOf(preferred == DownloadFormatPreset.BestVideo) }
     fun select(preset: DownloadFormatPreset) {
         if (preset == format) return
-        if (preset == DownloadFormatPreset.BestVideo) showBest = true
         audio = preset.audioOnly
         if (!audio) video = preset
         onFormatChanged()
     }
-    val heading = if (audio) "Download Audio" else "Download Video"
+    val heading = if (audio) "Download audio" else "Download video"
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
@@ -124,19 +131,38 @@ internal fun BrowserDownloadSheet(
         Brush.verticalGradient(listOf(colors.surface, colors.background))
     }
 
-    BackHandler { if (!submitting) onDismiss() }
+    // 0 is off screen, 1 is resting. The same value drives the sheet and the scrim.
+    val reveal = remember { Animatable(0f) }
+    val drag = remember { Animatable(0f) }
+    val motion = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    val dismissed by rememberUpdatedState(onDismiss)
+    suspend fun leave() {
+        leaving = true
+        reveal.animateTo(0f, tween(Motion.Exit, easing = Motion.Leave))
+        dismissed()
+    }
+    fun close() {
+        if (!submitting && !leaving) motion.launch { leave() }
+    }
+    LaunchedEffect(finished) {
+        if (finished) leave() else reveal.animateTo(1f, tween(Motion.Enter, easing = Motion.Arrive))
+    }
+    val busy = submitting || leaving
+
+    BackHandler { close() }
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // The labelled Close button handles focus and accessibility. Keep the scrim
         // out of the tab order and consume taps even while a request is pending.
-        Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.44f))
-            .pointerInput(submitting, onDismiss) {
-                detectTapGestures { if (!submitting) onDismiss() }
-            })
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = reveal.value }
+            .background(Color.Black.copy(alpha = 0.5f))
+            .pointerInput(submitting) { detectTapGestures { close() } })
         val short = maxHeight < 410.dp || LocalDensity.current.fontScale > 1.4f
         val sheetHeight = if (short) maxHeight else maxHeight - 48.dp
         val scroll = rememberScrollState()
         Surface(
             modifier = Modifier.fillMaxWidth().heightIn(max = sheetHeight)
+                .graphicsLayer { translationY = size.height * (1f - reveal.value) + drag.value }
                 .semantics { paneTitle = "Download options" }
                 .border(1.dp, colors.onSurface.copy(alpha = 0.16f), shape),
             shape = shape,
@@ -146,25 +172,24 @@ internal fun BrowserDownloadSheet(
             // In split screen the keyboard may leave less room than the footer itself.
             val pinFooter = sheetHeight >= 260.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             Column(Modifier.background(gradient).then(if (pinFooter) Modifier else Modifier.verticalScroll(scroll))) {
-                if (!short) SheetHeader(heading, !submitting, onDismiss)
+                if (!short) SheetHeader(heading, !busy, drag, ::close)
                 Column(
                     if (pinFooter) Modifier.weight(1f, fill = false).verticalScroll(scroll) else Modifier,
                 ) {
-                    if (short) SheetHeader(heading, !submitting, onDismiss)
+                    if (short) SheetHeader(heading, !busy, drag, ::close)
                     Column(Modifier.padding(horizontal = 16.dp)) {
                         MediaSummary(url, title, thumbnail, audio)
-                        FormatTabs(audio, !submitting) { select(if (it) DownloadFormatPreset.AudioMp3 else video) }
-                        Column(Modifier.panel().selectableGroup()) {
-                            DownloadFormatPreset.entries.forEach { preset ->
-                                if (preset.userSelectable && (preset != DownloadFormatPreset.BestVideo || showBest)) {
-                                    FormatRow(preset, preset == format, preset == preferred, !submitting) {
-                                        select(preset)
-                                    }
+                        FormatTabs(audio, !busy) { select(if (it) DownloadFormatPreset.AudioMp3 else video) }
+                        // The tab already chose video or audio. MP3 is the only audio format, so there is nothing to ask.
+                        val choices = DownloadFormatPreset.entries.filter { it.userSelectable && it.audioOnly == audio }
+                        Box(Modifier.animateContentSize(tween(Motion.Standard))) {
+                            if (choices.size > 1) Column(Modifier.padding(bottom = 8.dp).panel().selectableGroup()) {
+                                choices.forEach { preset ->
+                                    FormatRow(preset, preset == format, preset == preferred, !busy) { select(preset) }
                                 }
                             }
                         }
-                        Spacer(Modifier.size(8.dp))
-                        DestinationSummary(fileName)
+                        DestinationSummary(fileName, !busy) { renaming = true }
                         Spacer(Modifier.size(6.dp))
                     }
                 }
@@ -177,19 +202,8 @@ internal fun BrowserDownloadSheet(
                         Text(it, color = colors.error, fontSize = 13.sp, lineHeight = 17.sp,
                             modifier = Modifier.padding(bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    ConfirmDownload(format, submitting) { onConfirm(format, fileName) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        TextButton(onClick = { advanced = true }, enabled = !submitting, modifier = Modifier.weight(1.3f),
-                            contentPadding = PaddingValues(horizontal = 2.dp)) {
-                            Text("Advanced options", color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
-                                fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
-                        }
-                        TextButton(onClick = { renaming = true }, enabled = !submitting, modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 2.dp)) {
-                            Text("Rename file", color = colors.onSurfaceVariant, textAlign = TextAlign.Center,
-                                fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.sp)
-                        }
-                    }
+                    ConfirmDownload(format, enabled = !busy, adding = submitting) { onConfirm(format, fileName) }
+                    Spacer(Modifier.size(12.dp))
                 }
             }
         }
@@ -200,37 +214,31 @@ internal fun BrowserDownloadSheet(
             renaming = false
         }
     }
-    if (advanced) {
-        AlertDialog(
-            onDismissRequest = { advanced = false },
-            title = { Text("Advanced options") },
-            text = {
-                Text("Best video removes the resolution limit and can use more data. Video quality depends on the source. Merged video prefers MP4. Audio uses variable-bitrate MP3.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    select(DownloadFormatPreset.BestVideo)
-                    advanced = false
-                }) { Text("Use best video") }
-            },
-            dismissButton = { TextButton(onClick = { advanced = false }) { Text("Done") } },
-        )
-    }
 }
 
 @Composable
-private fun SheetHeader(label: String, enabled: Boolean, onDismiss: () -> Unit) {
+private fun SheetHeader(
+    label: String,
+    enabled: Boolean,
+    drag: Animatable<Float, AnimationVector1D>,
+    onDismiss: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val accent = if (colors.surface.luminance() < 0.5f) Color(0xFFFF627A) else colors.primary
-    val threshold = with(LocalDensity.current) { 42.dp.toPx() }
-    var drag by remember { mutableFloatStateOf(0f) }
+    val threshold = with(LocalDensity.current) { 72.dp.toPx() }
+    val fling = with(LocalDensity.current) { 700.dp.toPx() }
+    val scope = rememberCoroutineScope()
     Column(
         Modifier.fillMaxWidth().draggable(
-            state = rememberDraggableState { delta -> drag += delta },
+            // The sheet follows the finger down but never lifts off the bottom edge.
+            state = rememberDraggableState { delta ->
+                scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) }
+            },
             orientation = Orientation.Vertical,
             enabled = enabled,
-            onDragStarted = { drag = 0f },
-            onDragStopped = { if (drag >= threshold) onDismiss() },
+            onDragStopped = { velocity ->
+                if (drag.value >= threshold || velocity >= fling) onDismiss() else drag.animateTo(0f, spring())
+            },
         ).padding(top = 6.dp),
     ) {
         Spacer(Modifier.align(Alignment.CenterHorizontally).size(30.dp, 4.dp)
@@ -284,7 +292,7 @@ private fun MediaSummary(url: String, title: String?, thumbnail: ImageBitmap?, a
                 Text(source, color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 17.sp,
                     letterSpacing = 0.sp)
             }
-            Text(if (audio) "MP3" else "MP4 preferred", color = colors.onSurfaceVariant,
+            Text(if (audio) "MP3" else "MP4 when available", color = colors.onSurfaceVariant,
                 fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
@@ -337,8 +345,13 @@ private fun FormatRow(
         RadioButton(selected, onClick = null, enabled = enabled, colors = RadioButtonDefaults.colors(
             selectedColor = if (dark) Color(0xFFFF627A) else colors.primary, unselectedColor = colors.onSurfaceVariant,
         ))
-        Text(preset.displayName, Modifier.weight(1f).padding(start = 8.dp),
-            fontSize = 14.sp, lineHeight = 18.sp)
+        Column(Modifier.weight(1f).padding(start = 8.dp)) {
+            Text(preset.displayName, fontSize = 14.sp, lineHeight = 18.sp)
+            if (preset == DownloadFormatPreset.BestVideo) {
+                Text(stringResource(R.string.format_best_hint), color = colors.onSurfaceVariant,
+                    fontSize = 12.sp, lineHeight = 16.sp)
+            }
+        }
         if (preferred && LocalDensity.current.fontScale <= 1.2f) {
             Text("Default", Modifier.background(colors.primary.copy(alpha = if (dark) 0.12f else 0.05f), CircleShape)
                 .padding(horizontal = 8.dp, vertical = 2.dp), color = colors.primary,
@@ -348,40 +361,43 @@ private fun FormatRow(
 }
 
 @Composable
-private fun DestinationSummary(fileName: String?) {
+private fun DestinationSummary(fileName: String?, enabled: Boolean, onRename: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val folder = Environment.DIRECTORY_DOWNLOADS + "/" + stringResource(R.string.app_name)
-    Row(Modifier.panel().padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.panel().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.sheet_folder), null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
-        Column(Modifier.padding(start = 6.dp)) {
+        Column(Modifier.weight(1f).padding(start = 6.dp, top = 6.dp, bottom = 6.dp)) {
             Text("Save to: $folder", color = colors.onSurfaceVariant, fontSize = 12.sp, lineHeight = 16.sp)
             if (fileName != null) {
                 Text(fileName, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
+        TextButton(onClick = onRename, enabled = enabled, contentPadding = PaddingValues(horizontal = 12.dp)) {
+            Text("Rename file", fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = 0.sp)
+        }
     }
 }
 
 @Composable
-private fun ConfirmDownload(format: DownloadFormatPreset, submitting: Boolean, onConfirm: () -> Unit) {
+private fun ConfirmDownload(format: DownloadFormatPreset, enabled: Boolean, adding: Boolean, onConfirm: () -> Unit) {
     val label = when (format) {
-        DownloadFormatPreset.Video1080p -> "Download Video · 1080p max"
-        DownloadFormatPreset.Video720p -> "Download Video · 720p max"
-        DownloadFormatPreset.Video480p -> "Download Video · 480p max"
-        DownloadFormatPreset.BestVideo -> "Download Video · Best"
-        DownloadFormatPreset.AudioMp3 -> "Download Audio · MP3"
+        DownloadFormatPreset.Video1080p -> "Download video · 1080p max"
+        DownloadFormatPreset.Video720p -> "Download video · 720p max"
+        DownloadFormatPreset.Video480p -> "Download video · 480p max"
+        DownloadFormatPreset.BestVideo -> "Download video · Best"
+        DownloadFormatPreset.AudioMp3 -> "Download audio · MP3"
         DownloadFormatPreset.ImageOriginal -> error("Images use the image flow")
     }
     Box(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp))
             .background(Brush.horizontalGradient(listOf(Color(0xFFD62A32), Color(0xFFDC222A))))
-            .clickable(!submitting, role = Role.Button, onClick = onConfirm)
+            .clickable(enabled, role = Role.Button, onClick = onConfirm)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(painterResource(R.drawable.ic_download), null, tint = Color.White, modifier = Modifier.size(20.dp))
-            Text(if (submitting) stringResource(R.string.downloads_adding) else label,
+            Text(if (adding) stringResource(R.string.downloads_adding) else label,
                 Modifier.padding(start = 6.dp), color = Color.White, fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
         }

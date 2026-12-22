@@ -52,6 +52,7 @@ data class BrowserUiState(
     val address: String = "",
     val navigationRequest: NavigationRequest? = null,
     val bookmarkedUrls: Set<String> = emptySet(),
+    val bookmarks: List<Bookmark> = emptyList(),
     val imageGallery: ImageGalleryUiState = ImageGalleryUiState(),
     val showHome: Boolean = false,
 ) {
@@ -60,12 +61,15 @@ data class BrowserUiState(
 }
 
 data class ImageGalleryUiState(
+    val session: Long = 0,
     val tabId: Long? = null,
     val pageUrl: String? = null,
     val images: List<DetectedPageImage> = emptyList(),
     val isVisible: Boolean = false,
     val isScanning: Boolean = false,
     val errorMessage: String? = null,
+    val added: Int = 0,
+    val saveError: String? = null,
 )
 
 class BrowserViewModel(
@@ -75,12 +79,16 @@ class BrowserViewModel(
     private val mutableUiState = MutableStateFlow(BrowserUiState())
     private var nextTabId = 2L
     private var nextNavigationRequestId = 1L
+    private var nextGallerySession = 1L
 
     val uiState = combine(
         mutableUiState,
         repository.observeBookmarks(),
     ) { state, bookmarks ->
-        state.copy(bookmarkedUrls = bookmarks.mapTo(mutableSetOf(), Bookmark::url))
+        state.copy(
+            bookmarkedUrls = bookmarks.mapTo(mutableSetOf(), Bookmark::url),
+            bookmarks = bookmarks,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -354,9 +362,11 @@ class BrowserViewModel(
     fun startImageScan(): Pair<Long, String>? {
         val activeTab = mutableUiState.value.activeTab
         val pageUrl = activeTab.url?.takeIf(BrowserAddress::isSafeWebUrl) ?: return null
+        val session = nextGallerySession++
         mutableUiState.update {
             it.copy(
                 imageGallery = ImageGalleryUiState(
+                    session = session,
                     tabId = activeTab.id,
                     pageUrl = pageUrl,
                     isVisible = true,
@@ -382,6 +392,20 @@ class BrowserViewModel(
                     errorMessage = result.exceptionOrNull()?.let {
                         "The page images could not be scanned."
                     },
+                ),
+            )
+        }
+    }
+
+    /** Reports the result of saving one image, if the gallery it was picked from is still open. */
+    fun onImageQueued(session: Long, error: String?) {
+        mutableUiState.update { state ->
+            val gallery = state.imageGallery
+            if (!gallery.isVisible || gallery.session != session) return@update state
+            state.copy(
+                imageGallery = gallery.copy(
+                    added = if (error == null) gallery.added + 1 else gallery.added,
+                    saveError = error,
                 ),
             )
         }

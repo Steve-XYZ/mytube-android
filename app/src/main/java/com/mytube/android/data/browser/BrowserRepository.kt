@@ -11,4 +11,8 @@ interface BrowserRepository {
     suspend fun removeBookmark(url: String)
     suspend fun deleteHistoryEntry(url: String)
     suspend fun clearHistory()
+
+    /** Undo a removal without changing when the item was saved or how often it was visited. */
+    suspend fun restoreBookmark(bookmark: Bookmark)
+    suspend fun restoreHistoryEntry(entry: HistoryEntry)
 }

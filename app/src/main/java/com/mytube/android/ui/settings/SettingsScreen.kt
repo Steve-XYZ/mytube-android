@@ -3,7 +3,13 @@ package com.mytube.android.ui.settings
 import android.os.Build
 import android.os.Environment
 import android.text.format.Formatter
-import android.view.accessibility.AccessibilityManager
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,7 +34,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -68,6 +73,7 @@ import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -84,12 +90,12 @@ fun SettingsScreen(
     onSaveBrowsingHistoryChanged: (Boolean) -> Unit,
     onDetectPageImagesChanged: (Boolean) -> Unit,
     onDefaultDownloadFormatSelected: (DownloadFormatPreset) -> Unit,
-    roomySettings: Boolean,
-    onRoomySettingsChanged: (Boolean) -> Unit,
+    reselected: Flow<*> = emptyFlow<Unit>(),
 ) {
     val colors = MaterialTheme.colorScheme
-    val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
-    val spacious = roomySettings || LocalDensity.current.fontScale > 1.05f || accessibility?.isEnabled == true
+    val scroll = rememberScrollState()
+    // A drag cancels the scroll. In its own coroutine, that does not stop the collecting.
+    LaunchedEffect(Unit) { reselected.collect { launch { scroll.animateScrollTo(0) } } }
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Box(
             modifier = Modifier.fillMaxWidth().background(colors.surface)
@@ -106,7 +112,7 @@ fun SettingsScreen(
         }
         HorizontalDivider(color = colors.onSurface.copy(alpha = 0.1f))
         Column(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+            modifier = Modifier.fillMaxWidth().verticalScroll(scroll)
                 .padding(horizontal = 16.dp, vertical = 17.dp),
             verticalArrangement = Arrangement.spacedBy(17.dp),
         ) {
@@ -114,20 +120,23 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_appearance),
                 icon = { PaletteIcon() },
             ) {
-                Column(Modifier.selectableGroup().padding(top = 9.dp, bottom = 10.dp)) {
-                    ThemeMode.entries.forEach { mode ->
-                        val label = when (mode) {
-                            ThemeMode.System -> stringResource(
-                                R.string.settings_system_default, stringResource(R.string.theme_system),
-                            )
-                            ThemeMode.Light -> stringResource(
-                                R.string.settings_theme_label, stringResource(R.string.theme_light),
-                            )
-                            ThemeMode.Dark -> stringResource(
-                                R.string.settings_theme_label, stringResource(R.string.theme_dark),
-                            )
+                if (LocalDensity.current.fontScale > 1.2f) {
+                    // Three labels side by side get cut off once text is enlarged.
+                    Column(Modifier.selectableGroup().padding(top = 8.dp, bottom = 8.dp)) {
+                        ThemeMode.entries.forEach { mode ->
+                            SettingsChoice(stringResource(mode.label), themeMode == mode) { onThemeModeSelected(mode) }
                         }
-                        SettingsChoice(label, themeMode == mode, spacious) { onThemeModeSelected(mode) }
+                    }
+                } else SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 14.dp)) {
+                    ThemeMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = themeMode == mode,
+                            onClick = { onThemeModeSelected(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size),
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
+                            Text(stringResource(mode.label), maxLines = 1)
+                        }
                     }
                 }
             }
@@ -149,7 +158,7 @@ fun SettingsScreen(
                 )
                 Column(Modifier.selectableGroup().padding(top = 8.dp)) {
                     DownloadFormatPreset.entries.filter(DownloadFormatPreset::userSelectable).forEach { format ->
-                        SettingsChoice(format.displayName, defaultDownloadFormat == format, spacious) {
+                        SettingsChoice(format.displayName, defaultDownloadFormat == format) {
                             onDefaultDownloadFormatSelected(format)
                         }
                     }
@@ -157,22 +166,15 @@ fun SettingsScreen(
                 StorageMeter()
             }
             SettingsCard(
-                title = stringResource(R.string.settings_advanced),
+                title = stringResource(R.string.settings_browsing),
                 icon = {
                     Icon(
-                        Icons.Filled.Build, null,
-                        modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant,
+                        painterResource(R.drawable.ic_globe), null,
+                        modifier = Modifier.size(20.dp), tint = colors.onSurfaceVariant,
                     )
                 },
             ) {
                 Column(Modifier.padding(top = 6.dp, bottom = 10.dp)) {
-                    SettingSwitch(
-                        title = stringResource(R.string.settings_detect_page_images),
-                        summary = stringResource(R.string.settings_gallery_hint),
-                        fullSummary = stringResource(R.string.settings_detect_page_images_summary),
-                        checked = detectPageImages,
-                        onCheckedChange = onDetectPageImagesChanged,
-                    )
                     if (Build.VERSION.SDK_INT >= 31) {
                         SettingSwitch(
                             title = stringResource(R.string.suggest_copied_links),
@@ -182,10 +184,29 @@ fun SettingsScreen(
                         )
                     }
                     SettingSwitch(
-                        title = stringResource(R.string.roomy_settings),
-                        summary = stringResource(R.string.roomy_settings_hint),
-                        checked = roomySettings,
-                        onCheckedChange = onRoomySettingsChanged,
+                        title = stringResource(R.string.settings_detect_page_images),
+                        summary = stringResource(R.string.settings_gallery_hint),
+                        fullSummary = stringResource(R.string.settings_detect_page_images_summary),
+                        checked = detectPageImages,
+                        onCheckedChange = onDetectPageImagesChanged,
+                    )
+                }
+            }
+            SettingsCard(
+                title = stringResource(R.string.settings_privacy),
+                icon = {
+                    Icon(
+                        Icons.Filled.Lock, null,
+                        modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant,
+                    )
+                },
+            ) {
+                Column(Modifier.padding(top = 6.dp, bottom = 10.dp)) {
+                    SettingSwitch(
+                        title = stringResource(R.string.settings_save_history),
+                        summary = stringResource(R.string.settings_save_history_summary),
+                        checked = saveBrowsingHistory,
+                        onCheckedChange = onSaveBrowsingHistoryChanged,
                     )
                     SettingSwitch(
                         title = stringResource(R.string.settings_block_third_party_cookies),
@@ -193,17 +214,18 @@ fun SettingsScreen(
                         checked = blockThirdPartyCookies,
                         onCheckedChange = onBlockThirdPartyCookiesChanged,
                     )
-                    SettingSwitch(
-                        title = stringResource(R.string.settings_save_history),
-                        summary = stringResource(R.string.settings_save_history_summary),
-                        checked = saveBrowsingHistory,
-                        onCheckedChange = onSaveBrowsingHistoryChanged,
-                    )
                 }
             }
         }
     }
 }
+
+private val ThemeMode.label: Int
+    get() = when (this) {
+        ThemeMode.System -> R.string.theme_system
+        ThemeMode.Light -> R.string.theme_light
+        ThemeMode.Dark -> R.string.theme_dark
+    }
 
 private val settingsAccent: Color
     @Composable get() = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
@@ -255,11 +277,11 @@ private fun PaletteIcon() {
 }
 
 @Composable
-private fun SettingsChoice(label: String, selected: Boolean, spacious: Boolean, onClick: () -> Unit) {
+private fun SettingsChoice(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth()
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .heightIn(min = if (spacious) 48.dp else 30.5.dp),
+            .heightIn(min = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {

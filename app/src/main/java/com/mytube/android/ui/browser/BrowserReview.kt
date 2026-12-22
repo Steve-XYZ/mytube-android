@@ -10,10 +10,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.ui.downloads.BrowserDownloadSheet
 import com.mytube.android.ui.downloads.DownloadsViewModel
@@ -69,19 +71,27 @@ internal fun BrowserReview(
         }.getOrNull()
     }
     var submitting by remember { mutableStateOf(false) }
+    var queued by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val storageDenied = stringResource(R.string.notice_storage_denied)
     val submit = downloadPermissionGate<Selection>(
         onDenied = {
             submitting = false
-            error = "Storage permission is required on this Android version."
+            error = storageDenied
         },
     ) { selection, muted ->
         if (!matches(browser.uiState.value) || session.reviewPage(source) !== page) {
             onDismiss()
         } else {
             downloads.enqueueConfirmed(media.url, selection.format, selection.name) { failure ->
-                submitting = false
-                if (failure == null) onQueued(muted) else error = failure
+                if (failure == null) {
+                    // Stay disabled while the sheet leaves, so a second tap cannot queue again.
+                    queued = true
+                    onQueued(muted)
+                } else {
+                    submitting = false
+                    error = failure
+                }
             }
         }
     }
@@ -91,6 +101,7 @@ internal fun BrowserReview(
         defaultFormat = defaultFormat,
         thumbnail = preview,
         submitting = submitting,
+        finished = queued,
         error = error,
         onFormatChanged = { error = null },
         onDismiss = onDismiss,

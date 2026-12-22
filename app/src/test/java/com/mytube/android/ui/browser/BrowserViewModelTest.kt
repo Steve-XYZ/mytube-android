@@ -136,6 +136,22 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun `a saved image is counted only in the gallery it came from`() = runTest {
+        val viewModel = createViewModel()
+        viewModel.onPageStarted(1, "https://example.com/gallery")
+        viewModel.startImageScan()
+        val first = viewModel.uiState.value.imageGallery.session
+        viewModel.dismissImageGallery()
+        viewModel.startImageScan()
+        val second = viewModel.uiState.value.imageGallery.session
+
+        viewModel.onImageQueued(first, null)
+        assertEquals(0, viewModel.uiState.value.imageGallery.added)
+        viewModel.onImageQueued(second, null)
+        assertEquals(1, viewModel.uiState.value.imageGallery.added)
+    }
+
+    @Test
     fun `lost renderer hides the tab until it is reloaded`() = runTest {
         val viewModel = createViewModel()
         val pageUrl = "https://example.com/video"

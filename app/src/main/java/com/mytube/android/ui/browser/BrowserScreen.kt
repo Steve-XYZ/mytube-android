@@ -8,10 +8,17 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +58,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -58,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -65,6 +75,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -78,10 +89,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mytube.android.R
+import com.mytube.android.ui.theme.Motion
 
 @Composable
 fun BrowserRoute(
@@ -96,9 +107,11 @@ fun BrowserRoute(
     onImageDownloadRequested: (DetectedPageImage, String) -> Unit,
     onLinkCopied: () -> Unit,
     onPaste: () -> Unit,
+    onViewDownloads: () -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val activeTab = uiState.activeTab
+    val bookmarkAdded = stringResource(R.string.notice_bookmark_added)
 
     SideEffect {
         session.blockThirdPartyCookies = blockThirdPartyCookies
@@ -189,7 +202,12 @@ fun BrowserRoute(
                 else -> session.reload(activeTab.id)
             }
         },
-        onToggleBookmark = viewModel::toggleBookmark,
+        onToggleBookmark = {
+            // The filled star is enough when removing. When adding, say where the page went.
+            if (activeTab.url != null && activeTab.url !in uiState.bookmarkedUrls) onMessage(bookmarkAdded)
+            viewModel.toggleBookmark()
+        },
+        onOpenBookmark = { viewModel.requestNavigation(it) },
         onDownloadDetectedMedia = { onReviewMedia(activeTab) },
         imageGalleryEnabled = imageGalleryEnabled,
         onScanPageImages = {
@@ -200,10 +218,11 @@ fun BrowserRoute(
         },
         onDismissImageGallery = viewModel::dismissImageGallery,
         onDownloadPageImage = { image ->
-            uiState.imageGallery.pageUrl?.let { pageUrl ->
-                viewModel.dismissImageGallery()
-                onImageDownloadRequested(image, pageUrl)
-            }
+            uiState.imageGallery.pageUrl?.let { pageUrl -> onImageDownloadRequested(image, pageUrl) }
+        },
+        onViewDownloads = {
+            viewModel.dismissImageGallery()
+            onViewDownloads()
         },
     )
 }
@@ -232,6 +251,8 @@ fun BrowserScreen(
     onSubmitAddress: (String) -> Boolean = { false },
     onPaste: () -> Unit = {},
     onMessage: (String) -> Unit = {},
+    onOpenBookmark: (String) -> Unit = {},
+    onViewDownloads: () -> Unit = {},
 ) {
     val activeTab = uiState.activeTab
     val isBookmarked = activeTab.url in uiState.bookmarkedUrls
@@ -270,9 +291,10 @@ fun BrowserScreen(
                     onAddTab = onAddTab,
                     canAddTab = uiState.tabs.size < BrowserViewModel.MaxTabs,
                     onCloseTab = { onCloseTab(activeTab.id) },
-                ) {
-                    TabRow(uiState, onSelectTab, onCloseTab, onAddTab)
-                }
+                    tabs = if (uiState.tabs.size > 1) {
+                        { TabRow(uiState, onSelectTab, onCloseTab, onAddTab) }
+                    } else null,
+                )
             }
         } else {
             if (!home) {
@@ -288,7 +310,9 @@ fun BrowserScreen(
                     onReload = onReload,
                 )
             }
-            TabRow(uiState, onSelectTab, onCloseTab, onAddTab, home = home) {
+            // One blank tab is the start page itself. A strip saying so is noise.
+            val hasTabs = !home || uiState.showHome || uiState.tabs.size > 1
+            if (hasTabs) TabRow(uiState, onSelectTab, onCloseTab, onAddTab, home = home) {
                 if (uiState.showHome) {
                     IconButton(onClick = navigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowForward, "Return to page")
@@ -303,15 +327,6 @@ fun BrowserScreen(
                 }
             }
         }
-        if (!home && activeTab.isLoading) {
-            LinearProgressIndicator(
-                progress = { activeTab.progress / 100f },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-            )
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -329,6 +344,11 @@ fun BrowserScreen(
                         focus.clearFocus()
                         onOpenStartingPoint(url)
                     },
+                    bookmarks = uiState.bookmarks,
+                    onOpenBookmark = { url ->
+                        focus.clearFocus()
+                        onOpenBookmark(url)
+                    },
                 )
             } else if (!activeTab.rendererGone) {
                 key(activeTab.id) {
@@ -338,6 +358,9 @@ fun BrowserScreen(
                     )
                 }
             }
+
+            // Draw over the page. A bar that takes its own space makes the page jump twice per load.
+            if (!home) key(activeTab.id) { PageProgress(activeTab) }
 
             if (!home) activeTab.errorMessage?.let { message ->
                 PageErrorCard(
@@ -356,6 +379,31 @@ fun BrowserScreen(
             state = uiState.imageGallery,
             onDismiss = onDismissImageGallery,
             onDownload = onDownloadPageImage,
+            onViewDownloads = onViewDownloads,
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.PageProgress(tab: BrowserTab) {
+    val progress by animateFloatAsState(
+        targetValue = if (tab.isLoading) tab.progress / 100f else 1f,
+        animationSpec = tween(Motion.Enter),
+        label = "page progress",
+    )
+    AnimatedVisibility(
+        visible = tab.isLoading,
+        modifier = Modifier.align(Alignment.TopCenter),
+        enter = fadeIn(tween(Motion.Quick)),
+        // Let the bar reach the end before it fades.
+        exit = fadeOut(tween(Motion.Standard, delayMillis = Motion.Standard)),
+    ) {
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(3.dp),
+            trackColor = Color.Transparent,
+            gapSize = 0.dp,
+            drawStopIndicator = {},
         )
     }
 }
@@ -394,7 +442,7 @@ private fun TabRow(
         }
         if (singleHomeTab) Spacer(Modifier.weight(1f))
         actions()
-        if (home) OpenTabsButton(uiState, onSelectTab)
+        if (home && uiState.tabs.size > 1) OpenTabsButton(uiState, onSelectTab)
     }
     if (home) HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
 }
@@ -552,6 +600,7 @@ private fun PageImageGallerySheet(
     state: ImageGalleryUiState,
     onDismiss: () -> Unit,
     onDownload: (DetectedPageImage) -> Unit,
+    onViewDownloads: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -564,18 +613,27 @@ private fun PageImageGallerySheet(
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
             )
-            Text(
-                text = when {
-                    state.isScanning -> "Scanning the active page…"
-                    state.errorMessage != null -> state.errorMessage
-                    state.images.isEmpty() -> "No meaningful images found on this page."
-                    else -> "${state.images.size} ${
-                        if (state.images.size == 1) "image" else "images"
-                    } found · Tap one to save it"
-                },
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = when {
+                        state.isScanning -> "Looking for images on this page…"
+                        state.errorMessage != null -> state.errorMessage
+                        state.images.isEmpty() -> "No images big enough to save on this page."
+                        state.saveError != null -> state.saveError
+                        state.added > 0 -> pluralStringResource(R.plurals.gallery_added, state.added, state.added)
+                        else -> pluralStringResource(R.plurals.gallery_found, state.images.size, state.images.size)
+                    },
+                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                    color = if (state.saveError != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                AnimatedVisibility(state.added > 0, enter = fadeIn(), exit = fadeOut()) {
+                    TextButton(onClick = onViewDownloads) { Text(stringResource(R.string.action_view)) }
+                }
+            }
             when {
                 state.isScanning -> Box(
                     modifier = Modifier
@@ -610,6 +668,7 @@ private fun ImageGalleryWebView(
     modifier: Modifier = Modifier,
 ) {
     val imagesByUrl = images.associateBy(DetectedPageImage::url)
+    val save by rememberUpdatedState(onDownload)
     AndroidView(
         factory = { context ->
             WebView(context).apply {
@@ -627,7 +686,7 @@ private fun ImageGalleryWebView(
                         view: WebView,
                         request: WebResourceRequest,
                     ): Boolean {
-                        imagesByUrl[request.url.toString()]?.let(onDownload)
+                        imagesByUrl[request.url.toString()]?.let { save(it) }
                         return true
                     }
 
@@ -639,13 +698,6 @@ private fun ImageGalleryWebView(
                         return true
                     }
                 }
-                loadDataWithBaseURL(
-                    pageUrl,
-                    buildImageGalleryHtml(images),
-                    "text/html",
-                    "UTF-8",
-                    null,
-                )
             }
         },
         update = { webView ->
@@ -701,8 +753,10 @@ private fun TabStrip(
                             onClick = { onSelectTab(tab.id) },
                         ),
                 ) {
-                    val color = if (active) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceVariant
+                    val color by animateColorAsState(
+                        if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                        label = "tab",
+                    )
                     Box(
                         Modifier.matchParentSize()
                             .padding(vertical = if (home) 4.dp else 0.dp)
