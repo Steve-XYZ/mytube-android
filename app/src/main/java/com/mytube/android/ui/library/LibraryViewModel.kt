@@ -18,6 +18,8 @@ data class LibraryUiState(
     val bookmarks: List<Bookmark> = emptyList(),
     val history: List<HistoryEntry> = emptyList(),
     val downloads: List<DownloadTask> = emptyList(),
+    // Nothing has been read yet. Showing an empty state now would flash a false message.
+    val loading: Boolean = false,
 )
 
 class LibraryViewModel(
@@ -38,7 +40,7 @@ class LibraryViewModel(
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = LibraryUiState(),
+        initialValue = LibraryUiState(loading = true),
     )
 
     fun removeBookmark(url: String) {
@@ -51,6 +53,14 @@ class LibraryViewModel(
 
     fun clearHistory() {
         viewModelScope.launch { repository.clearHistory() }
+    }
+
+    fun restoreBookmark(bookmark: Bookmark) {
+        viewModelScope.launch { repository.restoreBookmark(bookmark) }
+    }
+
+    fun restoreHistoryEntry(entry: HistoryEntry) {
+        viewModelScope.launch { repository.restoreHistoryEntry(entry) }
     }
 
     fun removeDownload(id: String) {

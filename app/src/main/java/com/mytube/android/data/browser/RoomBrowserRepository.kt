@@ -54,6 +54,15 @@ class RoomBrowserRepository(
         dao.clearHistory()
     }
 
+    override suspend fun restoreBookmark(bookmark: Bookmark) {
+        dao.upsertBookmark(bookmark)
+    }
+
+    // A visit recorded after the removal is newer than the entry being restored. Keep it.
+    override suspend fun restoreHistoryEntry(entry: HistoryEntry) {
+        historyWriteMutex.withLock { dao.insertHistory(entry) }
+    }
+
     private companion object {
         const val MaxHistoryEntries = 500
     }

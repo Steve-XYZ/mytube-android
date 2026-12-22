@@ -52,6 +52,7 @@ data class BrowserUiState(
     val address: String = "",
     val navigationRequest: NavigationRequest? = null,
     val bookmarkedUrls: Set<String> = emptySet(),
+    val bookmarks: List<Bookmark> = emptyList(),
     val imageGallery: ImageGalleryUiState = ImageGalleryUiState(),
     val showHome: Boolean = false,
 ) {
@@ -66,6 +67,8 @@ data class ImageGalleryUiState(
     val isVisible: Boolean = false,
     val isScanning: Boolean = false,
     val errorMessage: String? = null,
+    val added: Int = 0,
+    val saveError: String? = null,
 )
 
 class BrowserViewModel(
@@ -80,7 +83,10 @@ class BrowserViewModel(
         mutableUiState,
         repository.observeBookmarks(),
     ) { state, bookmarks ->
-        state.copy(bookmarkedUrls = bookmarks.mapTo(mutableSetOf(), Bookmark::url))
+        state.copy(
+            bookmarkedUrls = bookmarks.mapTo(mutableSetOf(), Bookmark::url),
+            bookmarks = bookmarks,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -382,6 +388,20 @@ class BrowserViewModel(
                     errorMessage = result.exceptionOrNull()?.let {
                         "The page images could not be scanned."
                     },
+                ),
+            )
+        }
+    }
+
+    /** Reports the result of saving one image inside the open gallery. */
+    fun onImageQueued(error: String?) {
+        mutableUiState.update { state ->
+            val gallery = state.imageGallery
+            if (!gallery.isVisible) return@update state
+            state.copy(
+                imageGallery = gallery.copy(
+                    added = if (error == null) gallery.added + 1 else gallery.added,
+                    saveError = error,
                 ),
             )
         }

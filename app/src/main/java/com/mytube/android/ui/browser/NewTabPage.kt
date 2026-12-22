@@ -7,6 +7,16 @@ import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,6 +91,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytube.android.R
+import com.mytube.android.data.browser.Bookmark
+import com.mytube.android.ui.theme.Motion
+import com.mytube.android.ui.theme.pressScale
 
 @Composable
 internal fun OpenTabsButton(uiState: BrowserUiState, onSelect: (Long) -> Unit) {
@@ -128,6 +141,8 @@ internal fun NewTabPage(
     onOpenStartingPoint: (String) -> Unit,
     onMessage: (String) -> Unit,
     onPaste: () -> Unit,
+    bookmarks: List<Bookmark> = emptyList(),
+    onOpenBookmark: (String) -> Unit = {},
 ) {
     val compact = LocalDensity.current.fontScale > 1.2f
     Column(
@@ -169,6 +184,37 @@ internal fun NewTabPage(
                         modifier = Modifier.weight(1f),
                         onClick = { onOpenStartingPoint(point.url) },
                     )
+                }
+            }
+        }
+        if (bookmarks.isNotEmpty()) BookmarkLinks(bookmarks, onOpenBookmark)
+    }
+}
+
+/** The newest few. The full list, with removal, is in Library. */
+@Composable
+private fun BookmarkLinks(bookmarks: List<Bookmark>, onOpen: (String) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Text(
+        stringResource(R.string.library_bookmarks),
+        Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 10.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
+    )
+    Column(Modifier.fillMaxWidth().clip(shape).background(colors.surface).border(1.dp, colors.outlineVariant, shape)) {
+        bookmarks.take(5).forEachIndexed { index, bookmark ->
+            if (index > 0) HorizontalDivider(color = colors.outlineVariant)
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen(bookmark.url) }
+                    .heightIn(min = 52.dp).padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(R.drawable.ic_star), null, Modifier.size(18.dp), tint = colors.primary)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(bookmark.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    pageOrigin(bookmark.url)?.let { OriginText(it.removePrefix("https://")) }
                 }
             }
         }
@@ -235,8 +281,19 @@ private fun HomeSearch(
         onGo()
     }
     BackHandler(enabled = editing) { focus.clearFocus() }
+    // Empty field: ways to fill it. Filled field: clear it or go. Never all four at once.
+    val filled = address.isNotBlank()
     val actions: @Composable () -> Unit = {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        AnimatedContent(
+            targetState = filled,
+            transitionSpec = {
+                (fadeIn(tween(Motion.Standard)) + scaleIn(tween(Motion.Standard), initialScale = 0.8f))
+                    .togetherWith(fadeOut(tween(Motion.Quick)))
+            },
+            contentAlignment = Alignment.CenterEnd,
+            label = "search actions",
+        ) { hasText -> Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!hasText) {
             IconButton(onClick = {
                 focus.clearFocus()
                 onPaste()
@@ -265,16 +322,25 @@ private fun HomeSearch(
                 Icon(painterResource(R.drawable.brand_mic), stringResource(R.string.browser_voice),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            } else {
+            IconButton(onClick = {
+                onAddressChanged("")
+                requester.requestFocus()
+            }) {
+                Icon(Icons.Default.Close, stringResource(R.string.browser_clear_address),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             IconButton(onClick = submit) {
                 Box(Modifier.size(40.dp).background(brandGradient, CircleShape), contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.content_description_go),
                         tint = Color.White)
                 }
             }
-        }
+            }
+        } }
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val separateActions = maxWidth < 168.dp + 145.dp * LocalDensity.current.fontScale
+        val separateActions = maxWidth < 120.dp + 145.dp * LocalDensity.current.fontScale
         val colors = MaterialTheme.colorScheme
         Column(horizontalAlignment = Alignment.End) {
             OutlinedTextField(
@@ -336,11 +402,12 @@ private fun StartingPointCard(point: StartingPoint, modifier: Modifier, onClick:
             onDrawBehind { drawRect(glow) }
         }
     } else Modifier
+    val touches = remember { MutableInteractionSource() }
     Row(
-        modifier = modifier.heightIn(min = 73.dp)
+        modifier = modifier.pressScale(touches).heightIn(min = 73.dp)
             .clip(shape).background(art.gradient).then(highlight)
             .border(1.dp, Color.White.copy(alpha = 0.18f), shape)
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(touches, ripple(color = Color.White), role = Role.Button, onClick = onClick)
             .padding(horizontal = 15.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

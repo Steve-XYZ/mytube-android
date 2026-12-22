@@ -10,6 +10,8 @@ import androidx.work.workDataOf
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadTask
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 interface DownloadQueueController {
     suspend fun enqueue(
@@ -25,7 +27,7 @@ interface DownloadQueueController {
 }
 
 class DownloadCoordinator(
-    context: Context,
+    private val context: Context,
     private val repository: DownloadRepository,
     private val engine: YoutubeDlEngine,
     private val workManager: WorkManager = WorkManager.getInstance(context),
@@ -63,6 +65,8 @@ class DownloadCoordinator(
         if (changed) {
             engine.cancel(id)
             workManager.cancelUniqueWork(workName(id))
+            // A paused download has no worker left to clear its partial file.
+            withContext(Dispatchers.IO) { partialDownload(context, id).deleteRecursively() }
         }
         return changed
     }

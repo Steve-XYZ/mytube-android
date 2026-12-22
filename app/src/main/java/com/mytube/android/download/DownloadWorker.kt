@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
@@ -14,13 +15,16 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.mytube.android.MainActivity
 import com.mytube.android.MyTubeApplication
+import com.mytube.android.R
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.data.download.isTerminal
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -60,7 +64,7 @@ class DownloadWorker(
         }
         setForeground(createForegroundInfo(task.title, 0, null))
 
-        val outputDirectory = File(applicationContext.cacheDir, "downloads/$downloadId")
+        val outputDirectory = partialDownload(applicationContext, downloadId)
         val progressUpdates = Channel<ProgressUpdate>(Channel.CONFLATED)
         val lastProgress = AtomicInteger(-1)
         val progressJob = launch {
@@ -118,7 +122,10 @@ class DownloadWorker(
                 outputMimeType = published.mimeType,
                 fileName = published.fileName,
             )
-            if (!completed) {
+            if (completed) {
+                val title = repository.get(downloadId)?.title ?: task.title
+                FinishedNotifier.saved(applicationContext, downloadId, title)
+            } else {
                 publisher.delete(published.uri)
             }
             Result.success()
@@ -134,13 +141,17 @@ class DownloadWorker(
         } catch (error: Throwable) {
             val state = repository.get(downloadId)?.state
             if (state == DownloadState.Running || state == DownloadState.Queued) {
-                repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))
+                if (repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))) {
+                    FinishedNotifier.failed(applicationContext, downloadId, repository.get(downloadId)?.title ?: task.title)
+                }
             }
             Result.failure()
         } finally {
             progressUpdates.close()
             progressJob.cancel()
-            outputDirectory.deleteRecursively()
+            // A paused or interrupted download continues from this file. Anything that ended does not need it.
+            val state = withContext(NonCancellable) { repository.get(downloadId)?.state }
+            if (state == null || state.isTerminal) outputDirectory.deleteRecursively()
             activeDownloadId = null
         }
     }
@@ -153,12 +164,7 @@ class DownloadWorker(
         createNotificationChannel()
         val notificationId = NotificationIdBase +
             (activeDownloadId ?: title).hashCode().absoluteValueMod(10_000)
-        val openIntent = PendingIntent.getActivity(
-            applicationContext,
-            notificationId,
-            Intent(applicationContext, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        val openIntent = FinishedNotifier.openApp(applicationContext, MainActivity.OpenDownloads)
         val cancelIntent = PendingIntent.getBroadcast(
             applicationContext,
             notificationId,
@@ -170,7 +176,9 @@ class DownloadWorker(
         )
         val contentText = when {
             progress <= 0 -> "Preparing download"
-            etaSeconds != null -> "$progress% · ${etaSeconds}s remaining"
+            etaSeconds != null -> applicationContext.getString(
+                R.string.downloads_progress_eta, progress, DateUtils.formatElapsedTime(etaSeconds),
+            )
             else -> "$progress%"
         }
         val notification = NotificationCompat.Builder(
@@ -229,6 +237,9 @@ class DownloadWorker(
         private const val NotificationIdBase = 20_000
     }
 }
+
+/** Where a download is kept until it is complete. */
+internal fun partialDownload(context: Context, id: String): File = File(context.cacheDir, "downloads/$id")
 
 private fun Int.absoluteValueMod(divisor: Int): Int =
     if (this == Int.MIN_VALUE) 0 else kotlin.math.abs(this) % divisor

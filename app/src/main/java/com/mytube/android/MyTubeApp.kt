@@ -1,18 +1,31 @@
 package com.mytube.android
 
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -22,13 +35,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
@@ -38,16 +56,19 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.navigation.AppDestination
 import com.mytube.android.navigation.BrowserDestination
 import com.mytube.android.navigation.DownloadsDestination
 import com.mytube.android.navigation.LibraryDestination
 import com.mytube.android.navigation.SettingsDestination
+import com.mytube.android.navigation.topLevelDestinations
 import com.mytube.android.share.LinkClipboard
 import com.mytube.android.share.LinkHint
 import com.mytube.android.share.PasteResult
@@ -66,8 +87,11 @@ import com.mytube.android.ui.downloads.downloadPermissionGate
 import com.mytube.android.ui.library.LibraryScreen
 import com.mytube.android.ui.library.LibraryViewModel
 import com.mytube.android.ui.settings.SettingsScreen
+import com.mytube.android.ui.theme.Motion
 import com.mytube.android.ui.theme.ThemeMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 @Composable
@@ -76,7 +100,6 @@ fun MyTubeApp(
     browserViewModel: BrowserViewModel,
     downloadsViewModel: DownloadsViewModel,
     libraryViewModel: LibraryViewModel,
-    onRoomySettingsChanged: (Boolean) -> Unit,
     onSuggestCopiedLinksChanged: (Boolean) -> Unit,
     onThemeModeSelected: (ThemeMode) -> Unit,
     onBlockThirdPartyCookiesChanged: (Boolean) -> Unit,
@@ -85,17 +108,31 @@ fun MyTubeApp(
     onDefaultDownloadFormatSelected: (DownloadFormatPreset) -> Unit,
     sharedDownloadRequest: SharedDownloadRequest?,
     onSharedDownloadConsumed: (Long) -> Unit,
+    requestedDestination: AppDestination? = null,
+    onDestinationConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val browserSession = remember(context) { BrowserSession(context) }
     val fullscreenVideo by browserSession.fullscreenView.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
-    val backStack = remember {
+    val backStack = rememberSaveable(saver = BackStackSaver) {
         listOf<NavKey>(BrowserDestination).toMutableStateList()
     }
     val currentDestination = backStack.last() as AppDestination
+    // Navigation 3 forgets an entry once it leaves the stack. Tabs keep their filter and scroll.
+    val tabStates = rememberSaveableStateHolder()
+    var towardsEnd by remember { mutableStateOf(true) }
+    val reselected = remember { MutableSharedFlow<AppDestination>(extraBufferCapacity = 1) }
+    val reselections = remember { topLevelDestinations.associateWith { tab -> reselected.filter { it == tab } } }
+    val haptics = LocalHapticFeedback.current
+    fun navigate(destination: AppDestination) {
+        val from = topLevelDestinations.indexOf(backStack.last())
+        towardsEnd = topLevelDestinations.indexOf(destination) > from
+        backStack.navigateTo(destination)
+    }
     val view = LocalView.current
     val clipboard = remember(view, lifecycleOwner) {
         LinkClipboard(context.getSystemService(ClipboardManager::class.java)) {
@@ -149,18 +186,42 @@ fun MyTubeApp(
         handledThrough = maxOf(handledThrough, suggestion?.copiedAt ?: 0L)
         hint = null
     }
-    fun notifyUser(message: String) {
+    // A new message replaces the old one. A queue of stale snackbars hides what just happened.
+    fun notifyUser(message: String, action: String? = null, onAction: () -> Unit = {}) {
         snackbarHostState.currentSnackbarData?.dismiss()
-        coroutineScope.launch { snackbarHostState.showSnackbar(message) }
+        coroutineScope.launch {
+            val result = snackbarHostState.showSnackbar(
+                message, action,
+                duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) onAction()
+        }
     }
-    fun queuedMessage(muted: Boolean) =
-        if (muted) "Added to Downloads. Notifications are off." else "Added to Downloads."
+    val viewLabel = stringResource(R.string.action_view)
+    val undoLabel = stringResource(R.string.action_undo)
+    val storageDenied = stringResource(R.string.notice_storage_denied)
+    fun notifyQueued(muted: Boolean) {
+        haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+        notifyUser(
+            resources.getString(if (muted) R.string.notice_added_muted else R.string.notice_added), viewLabel,
+        ) { navigate(DownloadsDestination) }
+    }
+    val notifyUndo: (String, () -> Unit) -> Unit = { message, undo -> notifyUser(message, undoLabel, undo) }
 
     val downloadCopied = downloadPermissionGate<Pair<String, DownloadFormatPreset>>(
-        onDenied = { notifyUser("Storage permission is required on this Android version.") },
+        onDenied = { notifyUser(storageDenied) },
     ) { (url, format), muted ->
         downloadsViewModel.enqueueConfirmed(url, format, null) { error ->
-            notifyUser(error ?: queuedMessage(muted))
+            if (error == null) notifyQueued(muted) else notifyUser(error)
+        }
+    }
+    // The gallery stays open and reports there, so several images can be saved in a row.
+    val saveImage = downloadPermissionGate<Pair<String, String>>(
+        onDenied = { browserViewModel.onImageQueued(storageDenied) },
+    ) { (image, pageUrl), _ ->
+        downloadsViewModel.enqueueImage(image, pageUrl) { error ->
+            if (error == null) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
+            browserViewModel.onImageQueued(error)
         }
     }
     val draftMessage = stringResource(R.string.draft_present)
@@ -189,7 +250,7 @@ fun MyTubeApp(
             PasteResult.Changed -> R.string.paste_changed
         }
         snackbarHostState.currentSnackbarData?.dismiss()
-        backStack.navigateTo(DownloadsDestination)
+        navigate(DownloadsDestination)
     }
     val paste: () -> Unit = { useClipboard(suggestion) }
     // Navigation 3 may retain a destination entry while the settings or hint changes.
@@ -203,12 +264,54 @@ fun MyTubeApp(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             runCatching { context.startActivity(intent) }
-                .onFailure {
-                    coroutineScope.launch {
-                        snackbarHostState.showSnackbar("No app can open this media file.")
+                .onFailure { notifyUser(resources.getString(R.string.notice_file_missing)) }
+        }
+    }
+    val shareDownload: (DownloadTask) -> Unit = { task ->
+        val uri = task.outputUri?.let(Uri::parse)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = task.outputMimeType ?: "*/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            // The chooser passes the read grant on only through the clip.
+            if (uri != null) clipData = ClipData.newRawUri(null, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            requireNotNull(uri)
+            context.startActivity(Intent.createChooser(send, null))
+        }.onFailure { notifyUser(resources.getString(R.string.notice_share_failed)) }
+    }
+    val openInBrowser: (String) -> Unit = { url ->
+        if (browserViewModel.requestNavigation(url)) navigate(BrowserDestination)
+    }
+
+    val activeDownloads by downloadsViewModel.activeCount.collectAsStateWithLifecycle(initialValue = 0)
+    val showDownload by rememberUpdatedState(openDownload)
+    LaunchedEffect(downloadsViewModel, lifecycleOwner) {
+        // Restarting on return skips whatever ended meanwhile. Those have a notification.
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            downloadsViewModel.finished.collect { task ->
+                // Both lists already show the result in place.
+                if (latestDestination == DownloadsDestination || latestDestination == LibraryDestination) return@collect
+                if (task.state == DownloadState.Completed) {
+                    val image = task.outputMimeType?.startsWith("image/") == true
+                    notifyUser(
+                        resources.getString(R.string.notice_saved, task.title),
+                        resources.getString(if (image) R.string.downloads_open else R.string.play_download),
+                    ) { showDownload(task) }
+                } else {
+                    notifyUser(resources.getString(R.string.notice_failed, task.title), viewLabel) {
+                        navigate(DownloadsDestination)
                     }
                 }
+            }
         }
+    }
+    LaunchedEffect(requestedDestination) {
+        val destination = requestedDestination ?: return@LaunchedEffect
+        review = null
+        navigate(destination)
+        onDestinationConsumed()
     }
 
     DisposableEffect(browserSession) {
@@ -244,7 +347,7 @@ fun MyTubeApp(
         pasteError = null
         if (request.url != null) {
             downloadsViewModel.updateSourceUrl(request.url, request.id)
-            backStack.navigateTo(DownloadsDestination)
+            navigate(DownloadsDestination)
             snackbarHostState.currentSnackbarData?.dismiss()
         } else {
             snackbarHostState.showSnackbar("The shared text does not contain a valid media URL.")
@@ -257,24 +360,36 @@ fun MyTubeApp(
             containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
-                val recent = suggestion
-                if (recent != null && currentDestination != SettingsDestination) {
-                    val format = appUiState.defaultDownloadFormat
-                    Box(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                        CopiedLinkBar(
-                            format = format,
-                            onDownload = { useClipboard(recent, format) },
-                            onDismiss = dismiss,
-                        )
+                val format = appUiState.defaultDownloadFormat
+                Column {
+                    // Always reserve the status bar so the page does not jump as the bar grows.
+                    Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+                    AnimatedVisibility(
+                        visible = suggestion != null && currentDestination != SettingsDestination,
+                        enter = expandVertically(tween(Motion.Enter, easing = Motion.Arrive)) + fadeIn(tween(Motion.Standard)),
+                        exit = shrinkVertically(tween(Motion.Exit)) + fadeOut(tween(Motion.Quick)),
+                    ) {
+                        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+                            CopiedLinkBar(
+                                format = format,
+                                // The bar can still be tapped while it slides away. Never paste without the hint.
+                                onDownload = { suggestion?.let { useClipboard(it, format) } },
+                                onDismiss = dismiss,
+                            )
+                        }
                     }
                 }
             },
             bottomBar = {
                 MyTubeNavigationBar(
                     currentDestination = currentDestination,
+                    activeDownloads = activeDownloads,
                     onDestinationSelected = {
                         review = null
-                        backStack.navigateTo(it)
+                        // A second tap goes to the start of that tab.
+                        if (it != currentDestination) navigate(it)
+                        else if (it == BrowserDestination) browserViewModel.showHome()
+                        else reselected.tryEmit(it)
                     },
                 )
             },
@@ -291,10 +406,13 @@ fun MyTubeApp(
                 NavDisplay(
                     modifier = if (reviewing != null) Modifier.clearAndSetSemantics {} else Modifier,
                     backStack = backStack,
-                    onBack = { backStack.removeLastOrNull() },
+                    onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
+                    transitionSpec = { Motion.tabChange(towardsEnd) },
+                    popTransitionSpec = { Motion.tabChange(towardsEnd = false) },
+                    predictivePopTransitionSpec = { Motion.tabChange(towardsEnd = false) },
                     entryProvider = { key ->
                         when (key) {
-                            BrowserDestination -> NavEntry(key) {
+                            BrowserDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Browser") {
                                 BrowserRoute(
                                     viewModel = browserViewModel,
                                     session = browserSession,
@@ -308,11 +426,7 @@ fun MyTubeApp(
                                     saveBrowsingHistory =
                                         appUiState.saveBrowsingHistory,
                                     imageGalleryEnabled = appUiState.detectPageImages,
-                                    onMessage = { message ->
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(message)
-                                        }
-                                    },
+                                    onMessage = { notifyUser(it) },
                                     onReviewMedia = { tab ->
                                         if (tab.detectedMedia != null && browserSession.reviewPage(tab) != null) {
                                             snackbarHostState.currentSnackbarData?.dismiss()
@@ -322,45 +436,46 @@ fun MyTubeApp(
                                     onDownloadRequested = { url ->
                                         review = null
                                         downloadsViewModel.updateSourceUrl(url)
-                                        backStack.navigateTo(DownloadsDestination)
+                                        navigate(DownloadsDestination)
                                     },
-                                    onImageDownloadRequested = { image, pageUrl ->
-                                        downloadsViewModel.prepareImage(image.url, pageUrl)
-                                        backStack.navigateTo(DownloadsDestination)
-                                    },
+                                    onImageDownloadRequested = { image, pageUrl -> saveImage(image.url to pageUrl) },
+                                    onViewDownloads = { navigate(DownloadsDestination) },
                                 )
-                            }
+                            } }
 
-                            DownloadsDestination -> NavEntry(key) {
+                            DownloadsDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Downloads") {
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
                                     onPaste = paste,
                                     pasteError = pasteError,
                                     onClearError = { pasteError = null },
                                     onOpen = openDownload,
-                                    onMessage = { message ->
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(message)
-                                        }
-                                    },
+                                    onShare = shareDownload,
+                                    onOpenSource = openInBrowser,
+                                    onUndo = notifyUndo,
+                                    reselected = reselections.getValue(DownloadsDestination),
+                                    onMessage = { notifyUser(it) },
                                 )
-                            }
+                            } }
 
-                            LibraryDestination -> NavEntry(key) {
+                            LibraryDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Library") {
                                 LibraryScreen(
                                     viewModel = libraryViewModel,
-                                    onOpenUrl = { url ->
-                                        browserViewModel.requestNavigation(url)
-                                        backStack.navigateTo(BrowserDestination)
-                                    },
+                                    onOpenUrl = openInBrowser,
                                     onOpenDownload = openDownload,
+                                    onShareDownload = shareDownload,
+                                    onUndo = notifyUndo,
+                                    onBrowse = {
+                                        browserViewModel.showHome()
+                                        navigate(BrowserDestination)
+                                    },
+                                    reselected = reselections.getValue(LibraryDestination),
                                 )
-                            }
+                            } }
 
-                            SettingsDestination -> NavEntry(key) {
+                            SettingsDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Settings") {
                                 SettingsScreen(
-                                    roomySettings = currentSettings.roomySettings,
-                                    onRoomySettingsChanged = onRoomySettingsChanged,
+                                    reselected = reselections.getValue(SettingsDestination),
                                     suggestCopiedLinks = suggestionsEnabled,
                                     onSuggestCopiedLinksChanged = { enabled ->
                                         suggestionsBlocked = !enabled
@@ -383,7 +498,7 @@ fun MyTubeApp(
                                     onDefaultDownloadFormatSelected =
                                         onDefaultDownloadFormatSelected,
                                 )
-                            }
+                            } }
 
                             else -> error("Unknown navigation key: $key")
                         }
@@ -397,12 +512,7 @@ fun MyTubeApp(
                         downloads = downloadsViewModel,
                         defaultFormat = currentSettings.defaultDownloadFormat,
                         onDismiss = { review = null },
-                        onQueued = { muted ->
-                            if (review === reviewing) {
-                                review = null
-                                notifyUser(queuedMessage(muted))
-                            }
-                        },
+                        onQueued = { muted -> notifyQueued(muted) },
                     )
                 }
             }
@@ -416,13 +526,18 @@ fun MyTubeApp(
     }
 }
 
+// Browser is always the root, so Back from any other tab returns there and then leaves the app.
 private fun SnapshotStateList<NavKey>.navigateTo(destination: AppDestination) {
-    val existingIndex = indexOf(destination)
-    if (existingIndex >= 0) {
-        while (lastIndex > existingIndex) {
-            removeAt(lastIndex)
-        }
-    } else {
-        add(destination)
+    when {
+        last() == destination -> Unit
+        destination == BrowserDestination -> while (size > 1) removeAt(lastIndex)
+        size == 1 -> add(destination)
+        else -> this[lastIndex] = destination
     }
 }
+
+// Changing the system theme or language recreates the activity. Stay on the same tab.
+private val BackStackSaver = listSaver<SnapshotStateList<NavKey>, Int>(
+    save = { stack -> stack.map { topLevelDestinations.indexOf(it) } },
+    restore = { saved -> saved.map<Int, NavKey> { topLevelDestinations[it] }.toMutableStateList() },
+)

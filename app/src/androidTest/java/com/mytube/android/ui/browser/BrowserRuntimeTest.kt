@@ -207,7 +207,7 @@ class BrowserRuntimeTest {
         review.performClick()
         close.assertIsDisplayed()
         rule.onNodeWithText("Audio (MP3)").performScrollTo().performClick()
-        rule.onNodeWithText("Download Audio").assertIsDisplayed()
+        rule.onNodeWithText("Download audio").assertIsDisplayed()
         rule.onNodeWithText("Rename file").performClick()
         val name = rule.onNode(hasSetTextAction())
         name.performTextReplacement("../invalid")
@@ -220,9 +220,8 @@ class BrowserRuntimeTest {
         close.assertDoesNotExist()
         rule.runOnIdle { assertSame(page, findWebView(activity.window.decorView)) }
         review.performClick()
-        rule.onNodeWithText("Advanced options").performClick()
-        rule.onNodeWithText("Use best video").performClick()
-        rule.onNodeWithText("Download Video · Best").assertIsDisplayed()
+        rule.onNodeWithText("Best video").performScrollTo().performClick()
+        rule.onNodeWithText("Download video · Best").assertIsDisplayed()
         close.performClick()
         review.performClick()
         rule.runOnIdle { page.evaluateJavascript("history.pushState({}, '', '/watch?v=next')", null) }
@@ -510,11 +509,11 @@ class BrowserRuntimeTest {
         rule.onNodeWithContentDescription("Paste link").performClick()
         val input = rule.onNodeWithText(link)
         input.assertIsDisplayed().performClick().assertIsFocused()
-        waitFor("Quick Add keyboard") { ime() }
+        waitFor("Quick add keyboard") { ime() }
         input.performImeAction()
-        waitFor("Quick Add Done hides the keyboard") { !ime() }
+        waitFor("Quick add Done hides the keyboard") { !ime() }
         input.assertIsNotFocused().assertTextContains(link)
-        rule.onNodeWithText("Add Download").assertIsDisplayed()
+        rule.onNodeWithText("Add download").assertIsDisplayed()
         val repo = (activity.application as MyTubeApplication).container.downloadRepository
         assertTrue(runBlocking { repo.observeDownloads().first().isEmpty() })
     }
@@ -549,8 +548,8 @@ class BrowserRuntimeTest {
                 rule.onNodeWithText(text).assertIsDisplayed()
             }
             navigate("Settings")
-            rule.onNodeWithText("Dark theme").performClick()
-            rule.waitUntil(10000) { rule.onAllNodes(hasText("Dark theme") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
+            rule.onNodeWithText("Dark").performClick()
+            rule.waitUntil(10000) { rule.onAllNodes(hasText("Dark") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("Video · up to 1080p").performScrollTo().performClick()
             rule.waitUntil(10000) { rule.onAllNodes(hasText("Video · up to 1080p") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
             navigate("Downloads")
@@ -568,6 +567,7 @@ class BrowserRuntimeTest {
             rule.onNode(hasSetTextAction()).performTextInput("movie")
             rule.onNode(hasSetTextAction()).performImeAction()
             awaitText("00:12")
+            rule.onNodeWithContentDescription("More options for Local test movie").performClick()
             rule.onNodeWithContentDescription("Remove download Local test movie").performClick()
             rule.onNodeWithText("Cancel").performClick()
             rule.onNodeWithText("Local test movie").performClick()

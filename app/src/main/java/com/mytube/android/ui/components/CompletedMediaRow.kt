@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
@@ -56,6 +57,8 @@ internal fun CompletedMediaRow(
     library: Boolean,
     onOpen: () -> Unit,
     onRemove: () -> Unit,
+    onShare: () -> Unit,
+    onOpenSource: () -> Unit,
 ) {
     val image = task.formatPreset == DownloadFormatPreset.ImageOriginal || task.outputMimeType?.startsWith("image/") == true
     val open = if (image) R.string.downloads_open else R.string.play_download
@@ -74,88 +77,93 @@ internal fun CompletedMediaRow(
     }
     val extension = task.fileName?.substringAfterLast('.', "")?.takeIf { it.length in 1..5 }?.uppercase()
     val date = remember(library, task.updatedAt, LocalConfiguration.current.locales) {
-        if (library) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(task.updatedAt)) else null
+        if (library) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(task.updatedAt)).replace(' ', '\u00a0') else null
     }
-    val caption = listOfNotNull(task.formatPreset.displayName, date, size?.replace(' ', '\u00a0')?.takeIf { library }, extension)
-        .joinToString(" · ")
     val tag = if (library) {
         preview.durationMs?.let { DateUtils.formatElapsedTime(it / 1000) }
     } else {
         preview.resolution?.let { "${it}p" } ?: extension
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().clickable(
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(
         role = Role.Button, onClickLabel = stringResource(open), onClick = onOpen,
     )) {
         val large = LocalDensity.current.fontScale > 1.25f
         val width = minOf(128.dp, maxWidth * if (large) 0.29f else 0.355f)
-        val fitsBadge = width >= (16.dp + 8.dp * (tag?.length ?: 0) * LocalDensity.current.fontScale)
-        val separateActions = large || maxWidth - width < 194.dp
-        @Composable fun Actions() {
-            ItemActions(
-                title = task.title,
-                primary = open to onOpen,
-                primaryIsCardAction = true,
-                secondaryLabel = R.string.action_remove,
-                secondaryDescription = stringResource(
-                    if (library) R.string.library_remove_download else R.string.downloads_remove, task.title,
-                ),
-                confirmRemoval = true,
-                onSecondary = onRemove,
-            )
-        }
-        Column {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    Modifier.width(width).aspectRatio(128f / 76).clip(RoundedCornerShape(10.dp))
-                        .background(colors.surfaceVariant),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    val bitmap = preview.thumbnail
-                    when {
-                        bitmap != null -> Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                        image -> Icon(painterResource(R.drawable.ic_images), null, tint = colors.onSurfaceVariant)
-                        else -> Icon(Icons.Default.PlayArrow, null, Modifier.size(32.dp), colors.onSurfaceVariant)
-                    }
-                    if (!tag.isNullOrEmpty() && fitsBadge) {
-                        Text(
-                            tag,
-                            Modifier.align(if (library) Alignment.BottomEnd else Alignment.TopEnd)
-                                .padding(4.dp).background(Color.Black.copy(alpha = .78f), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            color = Color.White, fontSize = 12.sp, lineHeight = 15.sp,
-                            fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
+        // At large text sizes the badge would cover the play symbol, so the caption takes over.
+        val fitsBadge = !large && width >= (16.dp + 8.dp * (tag?.length ?: 0) * LocalDensity.current.fontScale)
+        val caption = listOfNotNull(
+            task.formatPreset.displayName, date, size?.replace(' ', '\u00a0')?.takeIf { library },
+            // "Audio · MP3" already names its type, and so does a badge.
+            extension?.takeUnless { it in task.formatPreset.displayName || (fitsBadge && it == tag) },
+        ).joinToString("\u00a0· ")
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.width(width).aspectRatio(128f / 76).clip(RoundedCornerShape(10.dp))
+                    .background(colors.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = preview.thumbnail
+                when {
+                    bitmap != null -> {
+                        Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                        // The whole row plays. This says so without a second button.
+                        if (!image) Icon(
+                            Icons.Default.PlayArrow, null,
+                            Modifier.size(32.dp).background(Color.Black.copy(alpha = .55f), CircleShape).padding(5.dp),
+                            tint = Color.White,
                         )
                     }
+                    image -> Icon(painterResource(R.drawable.ic_images), null, tint = colors.onSurfaceVariant)
+                    task.formatPreset.audioOnly || task.outputMimeType?.startsWith("audio/") == true ->
+                        Icon(painterResource(R.drawable.ic_audio), null, Modifier.size(28.dp), colors.onSurfaceVariant)
+                    else -> Icon(Icons.Default.PlayArrow, null, Modifier.size(32.dp), colors.onSurfaceVariant)
                 }
-                Column(Modifier.weight(1f)) {
+                if (!tag.isNullOrEmpty() && fitsBadge) {
                     Text(
-                        task.title, fontSize = 15.sp, lineHeight = 19.sp, letterSpacing = 0.sp,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+                        tag,
+                        Modifier.align(if (library) Alignment.BottomEnd else Alignment.TopEnd)
+                            .padding(4.dp).background(Color.Black.copy(alpha = .78f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        color = Color.White, fontSize = 12.sp, lineHeight = 15.sp,
+                        fontWeight = FontWeight.Medium, letterSpacing = 0.sp,
                     )
-                    if (!library) {
-                        val dark = colors.background.luminance() < .5f
-                        Text(
-                            listOfNotNull(stringResource(R.string.downloads_completed), size).joinToString(" · "),
-                            Modifier.padding(top = 3.dp)
-                                .background(if (dark) Color(0xFF0C3023) else Color(0xFFD3F6DD), RoundedCornerShape(4.dp))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
-                            color = if (dark) Color(0xFF96EDB9) else Color(0xFF11502C),
-                            fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp,
-                        )
-                    }
-                    val preset = task.formatPreset
-                    val hasVideoBadge = preview.resolution != null && preset != DownloadFormatPreset.BestVideo
-                    if (library || !fitsBadge || !hasVideoBadge) {
-                        Text(
-                            if (!fitsBadge && tag != null && tag != extension) "$caption · $tag" else caption,
-                            Modifier.padding(top = 3.dp), color = colors.onSurfaceVariant,
-                            fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp,
-                        )
-                    }
-                    if (!separateActions) Actions()
                 }
             }
-            if (separateActions) Actions()
+            Column(Modifier.weight(1f)) {
+                Text(
+                    task.title, fontSize = 15.sp, lineHeight = 19.sp, letterSpacing = 0.sp,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
+                )
+                if (!library) {
+                    val dark = colors.background.luminance() < .5f
+                    Text(
+                        listOfNotNull(stringResource(R.string.downloads_completed), size).joinToString(" · "),
+                        Modifier.padding(top = 3.dp)
+                            .background(if (dark) Color(0xFF0C3023) else Color(0xFFD3F6DD), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        color = if (dark) Color(0xFF96EDB9) else Color(0xFF11502C),
+                        fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp,
+                    )
+                }
+                val preset = task.formatPreset
+                val hasVideoBadge = preview.resolution != null && preset != DownloadFormatPreset.BestVideo
+                if (library || !fitsBadge || !hasVideoBadge) {
+                    Text(
+                        if (!fitsBadge && tag != null && tag != extension) "$caption · $tag" else caption,
+                        Modifier.padding(top = 3.dp), color = colors.onSurfaceVariant,
+                        fontSize = 13.sp, lineHeight = 16.sp, letterSpacing = 0.sp,
+                    )
+                }
+            }
+            MediaMenu(
+                title = task.title,
+                removeDescription = stringResource(
+                    if (library) R.string.library_remove_download else R.string.downloads_remove, task.title,
+                ),
+                onShare = onShare,
+                onOpenSource = onOpenSource,
+                onRemove = onRemove,
+            )
         }
     }
 }

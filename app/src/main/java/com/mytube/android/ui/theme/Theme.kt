@@ -35,8 +35,17 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = Color(0xFFF8F7FB),
     surfaceVariant = Color(0xFF31313B),
     onSurfaceVariant = Color(0xFFB6B4BD),
+    error = Color(0xFFFF7D73),
     outline = Color(0xFF948E9C),
     outlineVariant = Color(0xFF393841),
+    // Menus, dialogs and notices stay in the app's own greys instead of the library's violet ones.
+    surfaceContainerLow = Color(0xFF1E1E25),
+    surfaceContainer = Color(0xFF26262F),
+    surfaceContainerHigh = Color(0xFF2A2A33),
+    surfaceContainerHighest = Color(0xFF31313B),
+    inverseSurface = Color(0xFF3A3A46),
+    inverseOnSurface = Color(0xFFF8F7FB),
+    inversePrimary = Color(0xFFFF8796),
 )
 
 private val LightColorScheme = lightColorScheme(
@@ -56,9 +65,17 @@ private val LightColorScheme = lightColorScheme(
     surfaceVariant = Color(0xFFF0EDF3),
     onSurfaceVariant = Color(0xFF625D68),
     outline = Color(0xFF827A86),
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xFFF0EDF3),
+    inverseSurface = Color(0xFF2A2A33),
+    inverseOnSurface = Color(0xFFF8F7FB),
+    inversePrimary = Color(0xFFFF8796),
 )
 
 private val MyTubeShapes = Shapes(
+    extraSmall = RoundedCornerShape(12.dp),
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
     large = RoundedCornerShape(24.dp),

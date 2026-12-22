@@ -8,6 +8,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mytube.android.navigation.AppDestination
+import com.mytube.android.navigation.DownloadsDestination
+import com.mytube.android.navigation.LibraryDestination
 import com.mytube.android.ui.AppViewModel
 import com.mytube.android.share.SharedDownloadRequest
 import com.mytube.android.share.SharedMediaText
@@ -22,6 +25,7 @@ class MainActivity : ComponentActivity() {
     private val sharedDownloadRequest =
         MutableStateFlow<SharedDownloadRequest?>(null)
     private var nextSharedDownloadRequestId = 1L
+    private val requestedDestination = MutableStateFlow<AppDestination?>(null)
 
     private val container: AppContainer
         get() = (application as MyTubeApplication).container
@@ -50,12 +54,13 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            acceptSharedIntent(intent)
+            acceptIntent(intent)
         }
 
         setContent {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
             val pendingShare by sharedDownloadRequest.collectAsStateWithLifecycle()
+            val destination by requestedDestination.collectAsStateWithLifecycle()
 
             MyTubeTheme(themeMode = uiState.themeMode) {
                 MyTubeApp(
@@ -63,7 +68,6 @@ class MainActivity : ComponentActivity() {
                     browserViewModel = browserViewModel,
                     downloadsViewModel = downloadsViewModel,
                     libraryViewModel = libraryViewModel,
-                    onRoomySettingsChanged = appViewModel::setRoomySettings,
                     onSuggestCopiedLinksChanged = appViewModel::setSuggestCopiedLinks,
                     onThemeModeSelected = appViewModel::selectTheme,
                     onBlockThirdPartyCookiesChanged =
@@ -75,6 +79,8 @@ class MainActivity : ComponentActivity() {
                         appViewModel::setDefaultDownloadFormat,
                     sharedDownloadRequest = pendingShare,
                     onSharedDownloadConsumed = ::consumeSharedDownloadRequest,
+                    requestedDestination = destination,
+                    onDestinationConsumed = { requestedDestination.value = null },
                 )
             }
         }
@@ -83,7 +89,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        acceptSharedIntent(intent)
+        acceptIntent(intent)
+    }
+
+    private fun acceptIntent(intent: Intent) {
+        when (intent.action) {
+            OpenDownloads -> requestedDestination.value = DownloadsDestination
+            OpenLibrary -> requestedDestination.value = LibraryDestination
+            else -> acceptSharedIntent(intent)
+        }
     }
 
     private fun acceptSharedIntent(intent: Intent) {
@@ -103,5 +117,10 @@ class MainActivity : ComponentActivity() {
         sharedDownloadRequest.update { request ->
             request?.takeUnless { it.id == id }
         }
+    }
+
+    companion object {
+        const val OpenDownloads = "com.mytube.android.action.OPEN_DOWNLOADS"
+        const val OpenLibrary = "com.mytube.android.action.OPEN_LIBRARY"
     }
 }

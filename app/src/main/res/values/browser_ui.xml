@@ -8,4 +8,13 @@
         <item quantity="one">Show %d open tab</item>
         <item quantity="other">Show %d open tabs</item>
     </plurals>
+    <string name="browser_clear_address">Clear address</string>
+    <plurals name="gallery_found">
+        <item quantity="one">%d image. Tap it to save.</item>
+        <item quantity="other">%d images. Tap any to save.</item>
+    </plurals>
+    <plurals name="gallery_added">
+        <item quantity="one">%d image added to Downloads</item>
+        <item quantity="other">%d images added to Downloads</item>
+    </plurals>
 </resources>

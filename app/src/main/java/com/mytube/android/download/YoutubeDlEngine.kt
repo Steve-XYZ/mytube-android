@@ -36,7 +36,8 @@ class YoutubeDlEngine(
         onProgress: (progress: Int, etaSeconds: Long?) -> Unit,
     ): DownloadedMedia = withContext(Dispatchers.IO) {
         ensureReady()
-        prepareDirectory(outputDirectory)
+        // yt-dlp continues from a partial file it finds here.
+        check(outputDirectory.isDirectory || outputDirectory.mkdirs()) { "Unable to create temporary download directory" }
 
         val videoInfo = YoutubeDL.getInstance().getInfo(
             YoutubeDLRequest(sourceUrl).apply {
@@ -112,14 +113,6 @@ class YoutubeDlEngine(
                     updateStore.recordSuccessfulUpdate(timestamp)
                 }
             }
-        }
-    }
-
-    private fun prepareDirectory(directory: File) {
-        if (directory.exists()) {
-            directory.listFiles()?.forEach(File::deleteRecursively)
-        } else {
-            check(directory.mkdirs()) { "Unable to create temporary download directory" }
         }
     }
 

@@ -98,9 +98,10 @@ interface DownloadDao {
     @Query(
         """
         UPDATE downloads
-        SET state = 'Queued', progress = 0, etaSeconds = NULL,
+        SET state = 'Queued', etaSeconds = NULL,
+            progress = CASE WHEN state = 'Paused' THEN progress ELSE 0 END,
             errorMessage = NULL, updatedAt = :updatedAt
-        WHERE id = :id AND state IN ('Paused', 'Failed')
+        WHERE id = :id AND state IN ('Paused', 'Failed', 'Cancelled')
         """,
     )
     suspend fun markQueued(id: String, updatedAt: Long): Int

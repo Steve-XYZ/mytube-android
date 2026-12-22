@@ -36,9 +36,9 @@ required by their Android version. Shared links use the same confirmation flow
 instead of starting a download silently.
 
 The page gallery is opt-in per scan: MyTube only evaluates the active page when
-the gallery button is pressed. Selecting an image pre-fills an original-quality
-image download so the user can confirm it before it enters the persistent queue.
-Completed items remain available in Library alongside bookmarks and history.
+the gallery button is pressed. Tapping an image adds its original-quality download
+to the persistent queue and leaves the gallery open, so several can be saved in a row.
+Pausing keeps the part already downloaded, and resuming continues from it. Completed items remain available in Library alongside bookmarks and history.
 
 ## Feasibility spike
 
