@@ -38,7 +38,9 @@ instead of starting a download silently.
 The page gallery is opt-in per scan: MyTube only evaluates the active page when
 the gallery button is pressed. Tapping an image adds its original-quality download
 to the persistent queue and leaves the gallery open, so several can be saved in a row.
-Pausing keeps the part already downloaded, and resuming continues from it. Completed items remain available in Library alongside bookmarks and history.
+Pausing a video or audio download keeps the part already saved, and resuming
+continues from it. Images start again. Completed items remain available in
+Library alongside bookmarks and history.
 
 ## Feasibility spike
 

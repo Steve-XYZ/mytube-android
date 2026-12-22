@@ -58,4 +58,18 @@ class BrowserDatabaseTest {
         assertTrue(repository.observeBookmarks().first().isEmpty())
         assertTrue(repository.observeHistory().first().isEmpty())
     }
+
+    @Test
+    fun undoingARemovalAddsToVisitsMadeSince() = runTest {
+        repeat(4) { repository.recordVisit("https://example.com", "Old title") }
+        val removed = repository.observeHistory().first().single()
+        repository.deleteHistoryEntry(removed.url)
+        repository.recordVisit("https://example.com", "New title")
+
+        repository.restoreHistoryEntry(removed)
+
+        val entry = repository.observeHistory().first().single()
+        assertEquals(5, entry.visitCount)
+        assertEquals("New title", entry.title)
+    }
 }

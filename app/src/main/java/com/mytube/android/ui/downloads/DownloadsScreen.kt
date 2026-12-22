@@ -16,6 +16,7 @@ import com.mytube.android.data.download.isTerminal
 import com.mytube.android.ui.theme.Motion
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -198,7 +199,8 @@ fun DownloadsScreen(
         }
     }
 
-    LaunchedEffect(Unit) { reselected.collect { listState.animateScrollToItem(0) } }
+    // A drag cancels the scroll. In its own coroutine, that does not stop the collecting.
+    LaunchedEffect(Unit) { reselected.collect { launch { listState.animateScrollToItem(0) } } }
 
     val title = stringResource(R.string.downloads_title)
     val error = pasteError?.takeIf { uiState.sourceUrl.isEmpty() }

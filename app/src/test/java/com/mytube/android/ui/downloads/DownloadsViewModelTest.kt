@@ -39,8 +39,10 @@ class DownloadsViewModelTest {
         downloads.set(clip.id, DownloadState.Completed)
         downloads.set(song.id, DownloadState.Failed)
         downloads.set(dropped.id, DownloadState.Cancelled)
+        // Queued and saved between two reads.
+        downloads.tasks.value += clip.copy(id = "fast", state = DownloadState.Completed)
 
-        assertEquals(listOf("${clip.id} Completed", "${song.id} Failed"), ended)
+        assertEquals(listOf("${clip.id} Completed", "${song.id} Failed", "fast Completed"), ended)
     }
 
     @Test

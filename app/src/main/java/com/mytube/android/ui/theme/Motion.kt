@@ -30,8 +30,8 @@ internal object Motion {
     val Leave = CubicBezierEasing(0.3f, 0f, 0.8f, 0.15f)
 
     /** Tabs move a short distance towards the side of the tapped tab. Never a full page slide. */
-    fun tabChange(towardsEnd: Boolean): ContentTransform {
-        val side = if (towardsEnd) 1 else -1
+    fun tabChange(towardsEnd: Boolean, rtl: Boolean): ContentTransform {
+        val side = if (towardsEnd != rtl) 1 else -1
         return (fadeIn(tween(Standard, delayMillis = 40)) +
             slideInHorizontally(tween(Enter, easing = Arrive)) { side * it / 14 }) togetherWith
             (fadeOut(tween(Quick)) + slideOutHorizontally(tween(Exit, easing = Leave)) { -side * it / 28 })

@@ -553,8 +553,13 @@ class BrowserRuntimeTest {
             rule.onNodeWithText("Video · up to 1080p").performScrollTo().performClick()
             rule.waitUntil(10000) { rule.onAllNodes(hasText("Video · up to 1080p") and isSelected()).fetchSemanticsNodes().isNotEmpty() }
             navigate("Downloads")
-            awaitText("Video · up to 1080p FHD")
             awaitText("Completed (1)")
+            // Quick add stays on one line while the queue has items. Opening it shows the default format.
+            rule.onNodeWithContentDescription("Media page URL").performClick()
+            awaitText("Video · up to 1080p FHD")
+            waitFor("quick add keyboard") { ime() }
+            back()
+            waitFor("quick add keyboard dismissed") { !ime() }
             rule.onNodeWithText("Downloading (0)").performClick()
             rule.onNodeWithText("Local test movie").assertDoesNotExist()
             rule.onNodeWithText("Completed (1)").performClick()

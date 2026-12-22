@@ -99,7 +99,7 @@ interface DownloadDao {
         """
         UPDATE downloads
         SET state = 'Queued', etaSeconds = NULL,
-            progress = CASE WHEN state = 'Paused' THEN progress ELSE 0 END,
+            progress = CASE WHEN state = 'Paused' AND formatPreset != 'ImageOriginal' THEN progress ELSE 0 END,
             errorMessage = NULL, updatedAt = :updatedAt
         WHERE id = :id AND state IN ('Paused', 'Failed', 'Cancelled')
         """,

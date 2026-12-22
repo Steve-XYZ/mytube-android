@@ -51,11 +51,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -131,6 +133,7 @@ fun MyTubeApp(
     // Navigation 3 forgets an entry once it leaves the stack. Tabs keep their filter and scroll.
     val tabStates = rememberSaveableStateHolder()
     var towardsEnd by remember { mutableStateOf(true) }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reselected = remember { MutableSharedFlow<AppDestination>(extraBufferCapacity = 1) }
     val reselections = remember { topLevelDestinations.associateWith { tab -> reselected.filter { it == tab } } }
     val haptics = LocalHapticFeedback.current
@@ -224,12 +227,12 @@ fun MyTubeApp(
         }
     }
     // The gallery stays open and reports there, so several images can be saved in a row.
-    val saveImage = downloadPermissionGate<Pair<String, String>>(
-        onDenied = { browserViewModel.onImageQueued(storageDenied) },
-    ) { (image, pageUrl), _ ->
+    val saveImage = downloadPermissionGate<Triple<String, String, Long>>(
+        onDenied = { (_, _, gallery) -> browserViewModel.onImageQueued(gallery, storageDenied) },
+    ) { (image, pageUrl, gallery), _ ->
         downloadsViewModel.enqueueImage(image, pageUrl) { error ->
             if (error == null) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            browserViewModel.onImageQueued(error)
+            browserViewModel.onImageQueued(gallery, error)
         }
     }
     val draftMessage = stringResource(R.string.draft_present)
@@ -306,8 +309,9 @@ fun MyTubeApp(
         // Restarting on return skips whatever ended meanwhile. Those have a notification.
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             downloadsViewModel.finished.collect { task ->
-                // Both lists already show the result in place.
-                if (latestDestination == DownloadsDestination || latestDestination == LibraryDestination) return@collect
+                // Skip what the current screen already shows. Library lists only what was saved.
+                if (latestDestination == DownloadsDestination) return@collect
+                if (latestDestination == LibraryDestination && task.state == DownloadState.Completed) return@collect
                 if (task.state == DownloadState.Completed) {
                     val image = task.outputMimeType?.startsWith("image/") == true
                     notifyUser(
@@ -427,9 +431,9 @@ fun MyTubeApp(
                     modifier = if (reviewing != null) Modifier.clearAndSetSemantics {} else Modifier,
                     backStack = backStack,
                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
-                    transitionSpec = { Motion.tabChange(towardsEnd) },
-                    popTransitionSpec = { Motion.tabChange(towardsEnd = false) },
-                    predictivePopTransitionSpec = { Motion.tabChange(towardsEnd = false) },
+                    transitionSpec = { Motion.tabChange(towardsEnd, rtl) },
+                    popTransitionSpec = { Motion.tabChange(towardsEnd = false, rtl) },
+                    predictivePopTransitionSpec = { Motion.tabChange(towardsEnd = false, rtl) },
                     entryProvider = { key ->
                         when (key) {
                             BrowserDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Browser") {
@@ -458,7 +462,10 @@ fun MyTubeApp(
                                         downloadsViewModel.updateSourceUrl(url)
                                         navigate(DownloadsDestination)
                                     },
-                                    onImageDownloadRequested = { image, pageUrl -> saveImage(image.url to pageUrl) },
+                                    onImageDownloadRequested = { image, pageUrl ->
+                                        val gallery = browserViewModel.uiState.value.imageGallery.session
+                                        saveImage(Triple(image.url, pageUrl, gallery))
+                                    },
                                     onViewDownloads = { navigate(DownloadsDestination) },
                                 )
                             } }

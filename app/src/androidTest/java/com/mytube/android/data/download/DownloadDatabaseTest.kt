@@ -170,6 +170,16 @@ class DownloadDatabaseTest {
     }
 
     @Test
+    fun resumedImageStartsOver() = runTest {
+        val id = repository.create("https://example.com/a.png", DownloadFormatPreset.ImageOriginal, null).id
+        assertTrue(repository.claimForRun(id, maxConcurrent = 2))
+        repository.updateProgress(id, 62, null)
+        assertTrue(repository.pause(id))
+        assertTrue(repository.resume(id))
+        assertEquals(0, repository.get(id)?.progress)
+    }
+
+    @Test
     fun requestedNameSurvivesPauseAndRetryUntilTheProviderAssignsTheFinalName() = runTest {
         val id = repository.create(
             sourceUrl = "https://example.invalid/fixture",

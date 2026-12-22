@@ -61,6 +61,7 @@ data class BrowserUiState(
 }
 
 data class ImageGalleryUiState(
+    val session: Long = 0,
     val tabId: Long? = null,
     val pageUrl: String? = null,
     val images: List<DetectedPageImage> = emptyList(),
@@ -78,6 +79,7 @@ class BrowserViewModel(
     private val mutableUiState = MutableStateFlow(BrowserUiState())
     private var nextTabId = 2L
     private var nextNavigationRequestId = 1L
+    private var nextGallerySession = 1L
 
     val uiState = combine(
         mutableUiState,
@@ -360,9 +362,11 @@ class BrowserViewModel(
     fun startImageScan(): Pair<Long, String>? {
         val activeTab = mutableUiState.value.activeTab
         val pageUrl = activeTab.url?.takeIf(BrowserAddress::isSafeWebUrl) ?: return null
+        val session = nextGallerySession++
         mutableUiState.update {
             it.copy(
                 imageGallery = ImageGalleryUiState(
+                    session = session,
                     tabId = activeTab.id,
                     pageUrl = pageUrl,
                     isVisible = true,
@@ -393,11 +397,11 @@ class BrowserViewModel(
         }
     }
 
-    /** Reports the result of saving one image inside the open gallery. */
-    fun onImageQueued(error: String?) {
+    /** Reports the result of saving one image, if the gallery it was picked from is still open. */
+    fun onImageQueued(session: Long, error: String?) {
         mutableUiState.update { state ->
             val gallery = state.imageGallery
-            if (!gallery.isVisible) return@update state
+            if (!gallery.isVisible || gallery.session != session) return@update state
             state.copy(
                 imageGallery = gallery.copy(
                     added = if (error == null) gallery.added + 1 else gallery.added,

@@ -11,6 +11,8 @@ import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadTask
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 interface DownloadQueueController {
@@ -32,6 +34,9 @@ class DownloadCoordinator(
     private val engine: YoutubeDlEngine,
     private val workManager: WorkManager = WorkManager.getInstance(context),
 ) : DownloadQueueController {
+    // A retry must not start writing while the cancelled download's files are being cleared.
+    private val restartMutex = Mutex()
+
     override suspend fun enqueue(
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
@@ -52,15 +57,15 @@ class DownloadCoordinator(
         return changed
     }
 
-    override suspend fun resume(id: String): Boolean {
+    override suspend fun resume(id: String): Boolean = restartMutex.withLock {
         val changed = repository.resume(id)
         if (changed) {
             schedule(id, ExistingWorkPolicy.REPLACE)
         }
-        return changed
+        changed
     }
 
-    override suspend fun cancel(id: String): Boolean {
+    override suspend fun cancel(id: String): Boolean = restartMutex.withLock {
         val changed = repository.cancel(id)
         if (changed) {
             engine.cancel(id)
@@ -68,7 +73,7 @@ class DownloadCoordinator(
             // A paused download has no worker left to clear its partial file.
             withContext(Dispatchers.IO) { partialDownload(context, id).deleteRecursively() }
         }
-        return changed
+        changed
     }
 
     override suspend fun delete(id: String): Boolean {

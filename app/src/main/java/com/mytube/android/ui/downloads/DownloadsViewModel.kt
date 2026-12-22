@@ -72,13 +72,14 @@ class DownloadsViewModel(
 
     /** Downloads which end while this is collected. Anything already finished is never replayed. */
     val finished: Flow<DownloadTask> = flow {
-        var pending: Set<String>? = null
+        var ended: Set<String>? = null
         repository.observeDownloads().collect { tasks ->
-            val before = pending
-            pending = tasks.filterNot { it.state.isTerminal }.mapTo(mutableSetOf(), DownloadTask::id)
+            // A small image can be queued and saved between two reads, so its first sighting counts too.
+            val before = ended
+            ended = tasks.filter { it.state.isTerminal }.mapTo(mutableSetOf(), DownloadTask::id)
             if (before != null) {
                 tasks.filter {
-                    it.id in before && (it.state == DownloadState.Completed || it.state == DownloadState.Failed)
+                    it.id !in before && (it.state == DownloadState.Completed || it.state == DownloadState.Failed)
                 }.forEach { emit(it) }
             }
         }

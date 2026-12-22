@@ -16,7 +16,7 @@ import androidx.core.content.ContextCompat
 /** A permission result belongs to just the form which requested it. Never restore a pending submit. */
 @Composable
 internal fun <T : Any> downloadPermissionGate(
-    onDenied: () -> Unit,
+    onDenied: (request: T) -> Unit,
     onReady: (request: T, notificationsDisabled: Boolean) -> Unit,
 ): (T) -> Unit {
     val context = LocalContext.current
@@ -37,7 +37,7 @@ internal fun <T : Any> downloadPermissionGate(
         // Recheck the actual grant, including when the prompt was cancelled.
         if (request != null) {
             when (missingPermission()) {
-                Manifest.permission.WRITE_EXTERNAL_STORAGE -> onDenied()
+                Manifest.permission.WRITE_EXTERNAL_STORAGE -> onDenied(request)
                 else -> onReady(request, missingPermission() != null)
             }
         }

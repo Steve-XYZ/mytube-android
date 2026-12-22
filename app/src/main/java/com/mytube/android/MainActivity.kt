@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
             acceptIntent(intent)
+        } else {
+            requestedDestination.value = destinationFor(savedInstanceState.getString(PendingDestination))
         }
 
         setContent {
@@ -93,10 +95,23 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun acceptIntent(intent: Intent) {
-        when (intent.action) {
-            OpenDownloads -> requestedDestination.value = DownloadsDestination
-            OpenLibrary -> requestedDestination.value = LibraryDestination
-            else -> acceptSharedIntent(intent)
+        val destination = destinationFor(intent.action)
+        if (destination != null) requestedDestination.value = destination else acceptSharedIntent(intent)
+    }
+
+    private fun destinationFor(action: String?): AppDestination? = when (action) {
+        OpenDownloads -> DownloadsDestination
+        OpenLibrary -> LibraryDestination
+        else -> null
+    }
+
+    /** Keeps a tapped notification's request if the activity is recreated before it is shown. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        when (requestedDestination.value) {
+            DownloadsDestination -> outState.putString(PendingDestination, OpenDownloads)
+            LibraryDestination -> outState.putString(PendingDestination, OpenLibrary)
+            else -> Unit
         }
     }
 
@@ -121,6 +136,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val OpenDownloads = "com.mytube.android.action.OPEN_DOWNLOADS"
+        private const val PendingDestination = "pendingDestination"
         const val OpenLibrary = "com.mytube.android.action.OPEN_LIBRARY"
     }
 }

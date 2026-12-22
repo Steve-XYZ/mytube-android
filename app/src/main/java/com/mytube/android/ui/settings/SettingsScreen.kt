@@ -73,6 +73,7 @@ import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -93,7 +94,8 @@ fun SettingsScreen(
 ) {
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
-    LaunchedEffect(Unit) { reselected.collect { scroll.animateScrollTo(0) } }
+    // A drag cancels the scroll. In its own coroutine, that does not stop the collecting.
+    LaunchedEffect(Unit) { reselected.collect { launch { scroll.animateScrollTo(0) } } }
     Column(Modifier.fillMaxSize().background(colors.background)) {
         Box(
             modifier = Modifier.fillMaxWidth().background(colors.surface)
