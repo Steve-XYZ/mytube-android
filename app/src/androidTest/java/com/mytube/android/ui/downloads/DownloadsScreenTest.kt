@@ -200,22 +200,28 @@ class DownloadsScreenTest {
     @Test
     fun copiedLinkUsesOneExplicitActionAtLargeText() {
         var dismissals = 0
+        var choices = 0
         composeRule.setContent {
             val largeText = Density(LocalDensity.current.density, fontScale = 1.5f)
             CompositionLocalProvider(LocalDensity provides largeText) {
                 MyTubeTheme(themeMode = ThemeMode.Dark) {
                     Box(Modifier.size(width = 296.dp, height = 240.dp)) {
                         val format = DownloadFormatPreset.AudioMp3
-                        CopiedLinkBar(format, { submitted.add(format) }, { dismissals++ })
+                        CopiedLinkCard(format, { submitted.add(format) }, { choices++ }, { dismissals++ })
                     }
                 }
             }
         }
-        composeRule.onNodeWithText("Copied link").assertIsDisplayed()
-        composeRule.onNodeWithText("Audio · MP3").assertIsDisplayed()
+        composeRule.onNodeWithText("Download the link you copied?").assertIsDisplayed()
+        composeRule.onNodeWithText("Saves as Audio · MP3").assertIsDisplayed()
         composeRule.onNodeWithContentDescription("Dismiss").assertHeightIsAtLeast(48.dp).performClick()
         composeRule.runOnIdle {
             assertEquals(1, dismissals)
+            assertEquals(0, submitted.size)
+        }
+        composeRule.onNodeWithText("Choose format").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.runOnIdle {
+            assertEquals(1, choices)
             assertEquals(0, submitted.size)
         }
         composeRule.onNodeWithText("Download").assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()

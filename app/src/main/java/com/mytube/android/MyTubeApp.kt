@@ -4,18 +4,22 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -41,10 +45,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
@@ -80,7 +86,7 @@ import com.mytube.android.ui.browser.BrowserRoute
 import com.mytube.android.ui.browser.BrowserSession
 import com.mytube.android.ui.browser.BrowserViewModel
 import com.mytube.android.ui.browser.FullscreenVideo
-import com.mytube.android.ui.downloads.CopiedLinkBar
+import com.mytube.android.ui.downloads.CopiedLinkCard
 import com.mytube.android.ui.downloads.DownloadsRoute
 import com.mytube.android.ui.downloads.DownloadsViewModel
 import com.mytube.android.ui.downloads.downloadPermissionGate
@@ -203,7 +209,9 @@ fun MyTubeApp(
     fun notifyQueued(muted: Boolean) {
         haptics.performHapticFeedback(HapticFeedbackType.Confirm)
         notifyUser(
-            resources.getString(if (muted) R.string.notice_added_muted else R.string.notice_added), viewLabel,
+            resources.getString(if (muted) R.string.notice_added_muted else R.string.notice_added),
+            // There is nothing to go and view when the queue is already on screen.
+            viewLabel.takeIf { backStack.last() != DownloadsDestination },
         ) { navigate(DownloadsDestination) }
     }
     val notifyUndo: (String, () -> Unit) -> Unit = { message, undo -> notifyUser(message, undoLabel, undo) }
@@ -234,7 +242,7 @@ fun MyTubeApp(
         val result = clipboard.paste(expected)
         handledThrough = expected?.copiedAt ?: System.currentTimeMillis()
         hint = null
-        pasteError = when (result) {
+        val problem = when (result) {
             is PasteResult.Link -> {
                 if (format != null) {
                     pasteError = null
@@ -245,10 +253,17 @@ fun MyTubeApp(
                 null
             }
             PasteResult.Sensitive -> R.string.paste_sensitive
-            PasteResult.Unsupported -> R.string.paste_unsupported
+            PasteResult.Unsupported -> if (expected != null) R.string.clipboard_not_media else R.string.paste_unsupported
             PasteResult.Unavailable -> R.string.paste_unavailable
             PasteResult.Changed -> R.string.paste_changed
         }
+        if (expected != null && problem != null) {
+            // The user only answered a question. Reply here instead of opening a form with an error.
+            pasteError = null
+            notifyUser(resources.getString(problem))
+            return
+        }
+        pasteError = problem
         snackbarHostState.currentSnackbarData?.dismiss()
         navigate(DownloadsDestination)
     }
@@ -358,28 +373,33 @@ fun MyTubeApp(
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            topBar = {
+            snackbarHost = {
                 val format = appUiState.defaultDownloadFormat
-                Column {
-                    // Always reserve the status bar so the page does not jump as the bar grows.
-                    Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars))
+                val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+                // Sharing this slot stacks a notice above the card instead of on top of it.
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    SnackbarHost(snackbarHostState)
                     AnimatedVisibility(
-                        visible = suggestion != null && currentDestination != SettingsDestination,
-                        enter = expandVertically(tween(Motion.Enter, easing = Motion.Arrive)) + fadeIn(tween(Motion.Standard)),
-                        exit = shrinkVertically(tween(Motion.Exit)) + fadeOut(tween(Motion.Quick)),
+                        visible = suggestion != null && currentDestination != SettingsDestination && !typing,
+                        enter = slideInVertically(
+                            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+                        ) { it } + fadeIn(tween(Motion.Standard)),
+                        exit = slideOutVertically(tween(Motion.Exit, easing = Motion.Leave)) { it } +
+                            fadeOut(tween(Motion.Exit)),
                     ) {
-                        Box(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            CopiedLinkBar(
-                                format = format,
-                                // The bar can still be tapped while it slides away. Never paste without the hint.
-                                onDownload = { suggestion?.let { useClipboard(it, format) } },
-                                onDismiss = dismiss,
-                            )
-                        }
+                        CopiedLinkCard(
+                            format = format,
+                            // The card can still be tapped while it slides away. Never paste without the hint.
+                            onDownload = { suggestion?.let { useClipboard(it, format) } },
+                            onChooseFormat = { suggestion?.let { useClipboard(it) } },
+                            onDismiss = dismiss,
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp),
+                        )
                     }
                 }
             },
+            // Pages start below the status bar.
+            topBar = { Spacer(Modifier.windowInsetsTopHeight(WindowInsets.statusBars)) },
             bottomBar = {
                 MyTubeNavigationBar(
                     currentDestination = currentDestination,
@@ -446,6 +466,7 @@ fun MyTubeApp(
                             DownloadsDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Downloads") {
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
+                                    offersCopiedLinks = suggestionsEnabled && Build.VERSION.SDK_INT >= 31,
                                     onPaste = paste,
                                     pasteError = pasteError,
                                     onClearError = { pasteError = null },

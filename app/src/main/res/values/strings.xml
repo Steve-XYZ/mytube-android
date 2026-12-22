@@ -99,7 +99,11 @@
     <string name="paste_sensitive">Sensitive content skipped. Use Share instead.</string>
     <string name="paste_unsupported">Paste one media link.</string>
     <string name="duplicate_download">Already queued in this format.</string>
-    <string name="clipboard_prompt">Copied link</string>
+    <string name="clipboard_prompt">Download the link you copied?</string>
+    <string name="clipboard_format">Saves as %1$s</string>
+    <string name="clipboard_choose_format">Choose format</string>
+    <string name="clipboard_not_media">That link isn’t from a site or file MyTube can download.</string>
+    <string name="downloads_copy_tip">Paste a link above. You can also copy one in any app and come back, and MyTube will offer to download it.</string>
     <string name="draft_present">Finish or clear the current link in Downloads first.</string>
     <string name="play_download">Play</string>
     <string name="library_search">Search your library</string>

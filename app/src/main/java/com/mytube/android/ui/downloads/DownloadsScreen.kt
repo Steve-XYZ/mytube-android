@@ -123,6 +123,7 @@ fun DownloadsRoute(
     onOpenSource: (String) -> Unit,
     onUndo: (String, () -> Unit) -> Unit,
     reselected: Flow<*>,
+    offersCopiedLinks: Boolean = false,
 ) {
     val cancelled = stringResource(R.string.notice_cancelled)
     val storageDenied = stringResource(R.string.notice_storage_denied)
@@ -156,6 +157,7 @@ fun DownloadsRoute(
         onShare = onShare,
         onOpenSource = onOpenSource,
         reselected = reselected,
+        offersCopiedLinks = offersCopiedLinks,
     )
 }
 
@@ -175,6 +177,7 @@ fun DownloadsScreen(
     onShare: (DownloadTask) -> Unit = {},
     onOpenSource: (String) -> Unit = {},
     reselected: Flow<*> = emptyFlow<Unit>(),
+    offersCopiedLinks: Boolean = false,
 ) {
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.All) }
     val listState = rememberLazyListState()
@@ -249,7 +252,8 @@ fun DownloadsScreen(
                         body = stringResource(
                             when {
                                 filter == DownloadFilter.Completed -> R.string.downloads_completed_hint
-                                uiState.sourceUrl.isBlank() -> R.string.downloads_empty_body
+                                uiState.sourceUrl.isBlank() ->
+                                    if (offersCopiedLinks) R.string.downloads_copy_tip else R.string.downloads_empty_body
                                 else -> R.string.downloads_ready_body
                             },
                         ),
