@@ -56,6 +56,19 @@ What it proves:
 - download with format selection + ffmpeg merge (`bv*+ba` → mp4)
 - share-target (`ACTION_SEND`) entry point
 
+### Install the app
+
+Every push to `main` publishes a signed installer:
+<https://github.com/Steve-XYZ/mytube-android/releases/latest/download/MyTube.apk>
+
+Each one updates the previous one and keeps its data. This depends on one signing
+key, stored in the repository secrets `RELEASE_KEYSTORE` and
+`RELEASE_KEYSTORE_PASSWORD`. `scripts/create-release-key.sh` creates it once and
+keeps a copy in `~/.mytube-release`. Back that folder up. Without the key, an
+update is impossible and the app has to be uninstalled first.
+
+Debug builds install as a separate app called MyTube dev.
+
 ### Build and test the app
 
 ```bash
@@ -81,7 +94,7 @@ adb shell am start \
   -a android.intent.action.SEND \
   -t text/plain \
   --es android.intent.extra.TEXT "https://youtu.be/aqz-KE-bpKQ" \
-  -n com.mytube.android/.MainActivity
+  -n com.mytube.android.dev/com.mytube.android.MainActivity
 ```
 
 The debug build is code- and resource-shrunk while remaining debuggable. It
