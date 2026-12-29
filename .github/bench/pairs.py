@@ -53,7 +53,7 @@ def tap_frames():
         shell("input", "tap", x, y)
         time.sleep(1.6)
     report = shell("dumpsys", "gfxinfo", pkg, "framestats")
-    for line in report.splitlines():
+    for line in dict.fromkeys(report.splitlines()):
         if line.startswith(("Total frames rendered:", "Janky frames:", "50th percentile:", "95th percentile:")):
             print(line)
     # HWUI keeps only its last ~120 frames. Preserve the denominator and avoid
@@ -83,7 +83,13 @@ assert shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.build.
 passed = True
 for i, build in enumerate(["base", "head", "head", "base", "base", "head"]):
     print("TRIAL", i + 1, build, flush=True)
-    assert adb("install", "-r", "-t", str(work / f"{build}.apk")).endswith("Success")
+    # Final pair exercises a real version increment. Earlier pairs use equal
+    # version codes so -r can alternate builds without any downgrade flags.
+    apk = "upgrade" if i == 5 else build
+    assert adb("install", "-r", "-t", str(work / f"{apk}.apk")).endswith("Success")
+    code = 11 if i == 5 else 10
+    assert f"versionCode={code} " in shell("dumpsys", "package", pkg)
+    print("Installed code", code)
     if not i:
         assert adb("install", "-r", "-t", str(work / "tests.apk")).endswith("Success")
     compiled = shell("cmd", "package", "compile", "-m", "speed", "-f", pkg)

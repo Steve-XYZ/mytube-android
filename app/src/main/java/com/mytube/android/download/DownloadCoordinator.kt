@@ -11,6 +11,7 @@ import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadTask
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,50 +47,44 @@ class DownloadCoordinator(
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
         fileName: String?,
-    ): DownloadTask = withContext(Dispatchers.IO) {
+    ): DownloadTask {
         val task = repository.create(sourceUrl, formatPreset, refererUrl, fileName)
-        scheduler.schedule(task.id, ExistingWorkPolicy.KEEP)
-        task
-    }
-
-    // Acquire in caller order, then keep the state change, process and file work together.
-    private suspend fun transition(action: suspend () -> Boolean): Boolean = restartMutex.withLock {
-        withContext(Dispatchers.IO) { action() }
-    }
-
-    override suspend fun pause(id: String): Boolean = transition {
-        val changed = repository.pause(id)
-        if (changed) {
-            engine.cancel(id)
-            scheduler.cancelUniqueWork(workName(id))
+        withContext(Dispatchers.IO + NonCancellable) {
+            scheduler.schedule(task.id, ExistingWorkPolicy.KEEP)
         }
-        changed
+        return task
     }
 
-    override suspend fun resume(id: String): Boolean = transition {
-        val changed = repository.resume(id)
-        if (changed) {
-            scheduler.schedule(id, ExistingWorkPolicy.REPLACE)
-        }
-        changed
+    // Room already dispatches its suspend queries. Submit the change immediately,
+    // then finish its committed side effects off main even if the screen goes away.
+    private suspend fun transition(
+        update: suspend () -> Boolean,
+        afterCommit: () -> Unit,
+    ): Boolean = restartMutex.withLock {
+        if (!update()) return@withLock false
+        withContext(Dispatchers.IO + NonCancellable) { afterCommit() }
+        true
     }
 
-    override suspend fun cancel(id: String): Boolean = transition {
-        val changed = repository.cancel(id)
-        if (changed) {
-            engine.cancel(id)
-            scheduler.cancelUniqueWork(workName(id))
-            // A paused download has no worker left to clear its partial file.
-            partialDownload(context, id).deleteRecursively()
-        }
-        changed
+    override suspend fun pause(id: String): Boolean = transition({ repository.pause(id) }) {
+        engine.cancel(id)
+        scheduler.cancelUniqueWork(workName(id))
     }
 
-    override suspend fun delete(id: String): Boolean = transition {
-        // A stale Remove tap after Retry must not cancel work that is active again.
-        val removed = repository.delete(id)
-        if (removed) scheduler.cancelUniqueWork(workName(id))
-        removed
+    override suspend fun resume(id: String): Boolean = transition({ repository.resume(id) }) {
+        scheduler.schedule(id, ExistingWorkPolicy.REPLACE)
+    }
+
+    override suspend fun cancel(id: String): Boolean = transition({ repository.cancel(id) }) {
+        engine.cancel(id)
+        scheduler.cancelUniqueWork(workName(id))
+        // A paused download has no worker left to clear its partial file.
+        partialDownload(context, id).deleteRecursively()
+    }
+
+    // A stale Remove tap after Retry must not cancel work that is active again.
+    override suspend fun delete(id: String): Boolean = transition({ repository.delete(id) }) {
+        scheduler.cancelUniqueWork(workName(id))
     }
 
     suspend fun restoreQueued() = withContext(Dispatchers.IO) {

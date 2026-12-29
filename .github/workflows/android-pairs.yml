@@ -43,12 +43,16 @@ jobs:
               if [[ "$build" == head ]]; then
                 mkdir -p app/src/androidTest/assets
                 ffmpeg -loglevel error -f lavfi -i testsrc2=size=240x136:rate=12 -t 12 -c:v libvpx -deadline realtime -b:v 100k app/src/androidTest/assets/local.webm
-                ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+                ./gradlew -PreleaseNumber=10 :app:assembleDebug :app:assembleDebugAndroidTest
                 cp app/build/outputs/apk/androidTest/debug/*.apk "$RUNNER_TEMP/tests.apk"
               else
-                ./gradlew :app:assembleDebug
+                ./gradlew -PreleaseNumber=10 :app:assembleDebug
               fi
               cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/$build.apk"
+              if [[ "$build" == head ]]; then
+                ./gradlew -PreleaseNumber=11 :app:assembleDebug
+                cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/upgrade.apk"
+              fi
             )
           done
           sha256sum "$RUNNER_TEMP"/*.apk

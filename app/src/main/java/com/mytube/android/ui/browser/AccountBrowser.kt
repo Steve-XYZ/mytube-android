@@ -51,6 +51,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.mytube.android.R
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -178,7 +179,9 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
     fun open(selected: String? = null) {
         if (pending != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
         problem = null
-        pending = scope.launch {
+        // A fast lookup can complete inline on an immediate dispatcher. Publish the
+        // job first so its finally block can never be overwritten by a completed job.
+        val lookup = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 val result = withContext(Dispatchers.IO) { browsers(context, origin, selected) }
                 if (!lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@launch
@@ -203,6 +206,8 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
                 }
             }
         }
+        pending = lookup
+        lookup.start()
     }
     val choosing = options.isNotEmpty()
     Dialog(onDismissRequest = ::cancel) {

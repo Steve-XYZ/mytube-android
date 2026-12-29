@@ -8,6 +8,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewGroup
@@ -38,7 +39,8 @@ class TabLatencyTest {
             // Compose exposes virtual children. Some providers cannot search by text.
             val matches = mutableListOf<Rect>()
             fun visit(node: AccessibilityNodeInfo) {
-                if (node.isVisibleToUser && node.text?.toString()?.lines()?.contains(label) == true) {
+                val labels = listOfNotNull(node.text, node.contentDescription)
+                if (node.isVisibleToUser && labels.any { it.toString().contains(label) }) {
                     val rect = Rect().also(node::getBoundsInScreen)
                     if (!rect.isEmpty) matches.add(rect)
                 }
@@ -114,6 +116,10 @@ class TabLatencyTest {
 
     @Test fun realTaps() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("ephemeral") == "true")
+        val info = automation.serviceInfo
+        info.flags = info.flags or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS or
+            AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = info
         val readbacks = HandlerThread("Benchmark PixelCopy").apply { start() }
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
