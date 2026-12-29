@@ -117,7 +117,8 @@ class DownloadWorker(
         val downloadId = task.id
         // Existing queue rows may predate the account URL filter.
         if (!DownloadSource.isSafe(task.sourceUrl)) throw InvalidDownloadSource()
-        requireDownloadForeground { setForeground(createForegroundInfo(task.title, 0, null)) }
+        val originalFile = task.isOriginalFile()
+        requireDownloadForeground { setForeground(createForegroundInfo(task.title, 0, null, originalFile)) }
         val progressUpdates = Channel<ProgressUpdate>(Channel.CONFLATED)
         val lastProgress = AtomicInteger(-1)
         launch {
@@ -138,24 +139,24 @@ class DownloadWorker(
 
         try {
             val onProgress: (Int, Long?) -> Unit = { progress, etaSeconds ->
-                if (lastProgress.getAndSet(progress) != progress) {
+                // Decide whether to show Saving once we know the verified length.
+                if ((!originalFile || progress < 100) && lastProgress.getAndSet(progress) != progress) {
                     progressUpdates.trySend(ProgressUpdate(progress, etaSeconds))
                 }
             }
-            if (task.formatPreset == DownloadFormatPreset.AudioMp3 && task.isOriginalFile()) {
-                imageEngine.downloadMp3(
-                    sourceUrl = task.sourceUrl,
-                    outputDirectory = outputDirectory,
-                    onMetadata = { title -> repository.updateTitle(downloadId, title) },
-                    onProgress = onProgress,
-                )
-            } else if (task.formatPreset == DownloadFormatPreset.ImageOriginal) {
-                imageEngine.download(
-                    sourceUrl = task.sourceUrl,
-                    outputDirectory = outputDirectory,
-                    onMetadata = { title -> repository.updateTitle(downloadId, title) },
-                    onProgress = onProgress,
-                )
+            if (originalFile) {
+                val metadata: suspend (String) -> Unit = { repository.updateTitle(downloadId, it) }
+                val result = if (task.formatPreset == DownloadFormatPreset.AudioMp3) {
+                    imageEngine.downloadMp3(task.sourceUrl, outputDirectory, metadata, onProgress)
+                } else {
+                    imageEngine.download(task.sourceUrl, outputDirectory, metadata, onProgress)
+                }
+                // Large files without Content-Length also need feedback during the copy.
+                // For a single small block, Room sets 100 atomically with the final URI.
+                if (needsSavingStatus(result.file.length(), lastProgress.get())) {
+                    progressUpdates.trySend(ProgressUpdate(100, null))
+                }
+                result
             } else {
                 engine.download(
                     id = downloadId,
@@ -175,6 +176,7 @@ class DownloadWorker(
         title: String,
         progress: Int,
         etaSeconds: Long?,
+        original: Boolean = false,
     ): ForegroundInfo {
         createNotificationChannel()
         val notificationId = NotificationIdBase +
@@ -191,6 +193,7 @@ class DownloadWorker(
         )
         val contentText = when {
             progress >= 100 -> applicationContext.getString(R.string.direct_saving)
+            progress <= 0 && original -> applicationContext.getString(R.string.direct_receiving)
             progress <= 0 -> "Preparing download"
             etaSeconds != null -> applicationContext.getString(
                 R.string.downloads_progress_eta, progress, DateUtils.formatElapsedTime(etaSeconds),
@@ -253,6 +256,9 @@ class DownloadWorker(
         private const val NotificationIdBase = 20_000
     }
 }
+
+internal fun needsSavingStatus(verifiedBytes: Long, lastProgress: Int): Boolean =
+    verifiedBytes > 32 * 1024 || lastProgress > 0
 
 /** Where a download is kept until it is complete. */
 internal fun partialDownload(context: Context, id: String): File = File(context.cacheDir, "downloads/$id")

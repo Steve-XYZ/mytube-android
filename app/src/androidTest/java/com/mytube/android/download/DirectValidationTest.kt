@@ -62,7 +62,7 @@ class DirectValidationTest {
         val saved = engine.download(route, directory, {}, { p, _ -> progress.add(p) })
         assertEquals("photo.png", saved.file.name)
         assertArrayEquals(bytes, saved.file.readBytes())
-        assertEquals(100, progress.last())
+        assertEquals(listOf(100), progress)
         assertTrue(progress.zipWithNext().all { (a, b) -> a < b })
         assertEquals(2, requests.size)
         requests.forEach {

@@ -177,8 +177,10 @@ class ImageDownloadEngine(
                         kind.checkSize(copied)
                         if (size > 0 && copied > size) incomplete()
                         output.write(buffer, 0, count)
-                        if (size > 0) {
-                            val percent = ((copied * 100) / size).toInt().coerceAtMost(99)
+                        // The last block still needs validation. Do not write a synthetic
+                        // 99% update just before the verified completion, especially on small files.
+                        if (copied < size) {
+                            val percent = ((copied * 100) / size).toInt()
                             if (percent > last) {
                                 last = percent
                                 onProgress(percent, null)

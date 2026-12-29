@@ -695,8 +695,12 @@ private fun DownloadCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
+        // Swap direct-file actions together with their state. Don't remeasure the
+        // card on every animation frame when the progress bar disappears.
+        val original = remember(task.sourceUrl, task.formatPreset) { task.isOriginalFile() }
         Column(
-            modifier = Modifier.fillMaxWidth().animateContentSize(tween(Motion.Standard))
+            modifier = Modifier.fillMaxWidth()
+                .then(if (original) Modifier else Modifier.animateContentSize(tween(Motion.Standard)))
                 .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -708,7 +712,7 @@ private fun DownloadCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            DownloadStatus(task)
+            DownloadStatus(task, original)
             task.errorMessage?.let { message ->
                 Text(
                     text = message,
@@ -728,7 +732,7 @@ private fun DownloadCard(
             val action = when (task.state) {
                 DownloadState.Running, DownloadState.Queued -> R.string.downloads_pause to onPause
                 DownloadState.Paused -> {
-                    val label = if (task.isOriginalFile()) R.string.direct_restart else R.string.downloads_resume
+                    val label = if (original) R.string.direct_restart else R.string.downloads_resume
                     label to onResume
                 }
                 DownloadState.Failed, DownloadState.Cancelled -> R.string.downloads_retry to onResume
@@ -752,8 +756,7 @@ private fun DownloadCard(
 }
 
 @Composable
-private fun DownloadStatus(task: DownloadTask) {
-    val original = remember(task.formatPreset, task.sourceUrl) { task.isOriginalFile() }
+private fun DownloadStatus(task: DownloadTask, original: Boolean) {
     val fraction = animateFloatAsState(task.progress / 100f, tween(if (original) 100 else 500), label = "download progress")
     val status = when (task.state) {
         DownloadState.Queued -> stringResource(R.string.downloads_queued)

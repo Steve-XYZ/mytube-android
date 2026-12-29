@@ -22,4 +22,10 @@ class DirectFileTest {
         val photo = "https://fixture.invalid/mine.webp"
         assertEquals(photo, SharedMediaText.extractDownloadUrl("See https://example.invalid/about and $photo"))
     }
+
+    @Test fun onlySmallSingleBlockFilesSkipIntermediateSavingStatus() {
+        assertEquals(false, needsSavingStatus(4096, -1))
+        assertEquals(true, needsSavingStatus(4096, 35))
+        assertEquals(true, needsSavingStatus(64L * 1024 * 1024, -1))
+    }
 }
