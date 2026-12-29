@@ -166,7 +166,7 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
                     stringResource(R.string.account_title), Modifier.semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall,
                 )
-                Text(origin, style = MaterialTheme.typography.titleMedium)
+                Text(origin, style = MaterialTheme.typography.titleSmall)
                 Text(
                     stringResource(if (origin == GOOGLE_ORIGIN) R.string.account_explanation else R.string.account_site_explanation),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,

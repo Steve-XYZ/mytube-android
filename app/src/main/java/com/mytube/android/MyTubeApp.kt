@@ -191,9 +191,9 @@ fun MyTubeApp(
         hint = null
     }
     // A new message replaces the old one. A queue of stale snackbars hides what just happened.
-    fun notifyUser(message: String, action: String? = null, onAction: () -> Unit = {}) {
+    fun notifyUser(message: String, action: String? = null, onAction: () -> Unit = {}): Job {
         snackbarHostState.currentSnackbarData?.dismiss()
-        coroutineScope.launch {
+        return coroutineScope.launch {
             val result = snackbarHostState.showSnackbar(
                 message, action,
                 duration = if (action == null) SnackbarDuration.Short else SnackbarDuration.Long,
@@ -307,6 +307,12 @@ fun MyTubeApp(
 
     val activeDownloads by downloadsViewModel.activeCount.collectAsStateWithLifecycle(initialValue = 0)
     val showDownload by rememberUpdatedState(openDownload)
+    // A result banner from the previous section can obscure the queue's own error
+    // or an account button. Cancel only that banner, never a more recent Undo.
+    var resultBanner by remember { mutableStateOf<Job?>(null) }
+    DisposableEffect(currentDestination) {
+        onDispose { resultBanner?.cancel() }
+    }
     LaunchedEffect(downloadsViewModel, lifecycleOwner) {
         // Restarting on return skips whatever ended meanwhile. Those have a notification.
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
@@ -314,7 +320,7 @@ fun MyTubeApp(
                 // Skip what the current screen already shows. Library lists only what was saved.
                 if (latestDestination == DownloadsDestination) return@collect
                 if (latestDestination == LibraryDestination && task.state == DownloadState.Completed) return@collect
-                if (task.state == DownloadState.Completed) {
+                resultBanner = if (task.state == DownloadState.Completed) {
                     val image = task.outputMimeType?.startsWith("image/") == true
                     notifyUser(
                         resources.getString(R.string.notice_saved, task.title),
