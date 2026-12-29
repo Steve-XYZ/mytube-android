@@ -84,10 +84,9 @@ jobs:
           adb shell dumpsys power | grep -m1 mWakefulness
           adb shell dumpsys window | grep -m1 mCurrentFocus || true
           pkg=com.mytube.android
-          # A browserless AOSP image still needs a handler. No URL is loaded.
-          if ! adb shell cmd package query-activities --brief -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d https://browser.invalid/ | grep -q '/'; then
-            adb shell pm enable "$pkg.dev.test/$pkg.ui.browser.OfflineBrowser"
-          fi
+          # Disabled outside the disposable device. Supplies a browser handler on
+          # AOSP and provides an offline account fixture for the round-trip test.
+          adb shell pm enable "$pkg.dev.test/$pkg.ui.browser.OfflineBrowser"
           adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg.dev/$pkg.MainActivity"
           # Sample actual launcher taps outside the instrumented Compose clock.
           # Read the bottom tabs on this device rather than assuming a screen size.

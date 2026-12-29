@@ -301,6 +301,54 @@ class BrowserRuntimeTest {
         }
     }
 
+    @Test fun offlineAccountReturnsToHomeAndSignsOutInAnotherProcess() {
+        disposableOnly()
+        val fixture = instrumentation.context.packageName
+        val automation = instrumentation.uiAutomation
+        val homeActivity = activity
+        waitFor("focused Home before account handoff") { homeActivity.hasWindowFocus() }
+        // Redirect only the OS destination on the emulator. The adjacent intent test
+        // independently checks the actual browser target, consent, URL and extras.
+        val route = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_CHOOSER) {
+                    intent.setPackage(fixture)
+                    intent.setClassName(fixture, "com.mytube.android.ui.browser.OfflineBrowser")
+                }
+                return null
+            }
+        }
+        fun button(label: String): AccessibilityNodeInfo {
+            val until = SystemClock.elapsedRealtime() + 15000
+            while (SystemClock.elapsedRealtime() < until) {
+                val root = automation.rootInActiveWindow
+                root?.findAccessibilityNodeInfosByText(label)?.firstOrNull {
+                    it.packageName == fixture && it.isClickable && it.isVisibleToUser
+                }?.let { return it }
+                SystemClock.sleep(100)
+            }
+            error("Offline browser did not show $label")
+        }
+        fun visit(action: String, expected: String) {
+            rule.onNodeWithContentDescription("Google sign-in").performTouchInput { click() }
+            rule.onNodeWithText("Open browser").performScrollTo().performClick()
+            assertTrue(button(action).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            button(expected)
+            assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
+            waitFor("return from offline browser after $action") { homeActivity.hasWindowFocus() }
+            rule.onNodeWithContentDescription("Google sign-in").assertIsDisplayed()
+            rule.onNodeWithText("Continue in browser?").assertDoesNotExist()
+            rule.runOnIdle { assertNull(findWebView(homeActivity.window.decorView)) }
+        }
+        instrumentation.addMonitor(route)
+        try {
+            visit("Mock sign in", "Mock sign out")
+            visit("Mock sign out", "Mock sign in")
+        } finally {
+            instrumentation.removeMonitor(route)
+        }
+    }
+
     @Test fun homeMobileRedirectAndTabReturnKeepCompactControls() {
         launchFixture("<title>Local fixture</title><p>Offline</p>")
         rule.runOnIdle { page.evaluateJavascript("location.replace('/first')", null) }
