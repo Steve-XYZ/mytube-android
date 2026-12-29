@@ -156,7 +156,14 @@ internal fun LibraryContent(
     var query by rememberSaveable { mutableStateOf("") }
     var confirmClear by rememberSaveable { mutableStateOf(false) }
     val term = query.trim()
+    // All shows only the first few rows, with counts from the original lists.
+    // Reuse those lists instead of scanning and copying them on each tab visit.
+    val preview = filter == LibraryFilter.All && term.isEmpty()
     val media = remember(uiState.downloads, filter, term) {
+        if (preview) return@remember uiState.downloads
+        if (filter == LibraryFilter.Bookmarks || filter == LibraryFilter.History ||
+            filter == LibraryFilter.Playlists
+        ) return@remember emptyList<DownloadTask>()
         uiState.downloads.filter { item ->
             val audio = item.formatPreset.audioOnly || item.outputMimeType?.startsWith("audio/") == true
             val image = item.formatPreset == DownloadFormatPreset.ImageOriginal ||
@@ -168,23 +175,24 @@ internal fun LibraryContent(
                 LibraryFilter.Videos -> !audio && !image
                 else -> false
             }
-            matches && (item.title.contains(term, true) || item.fileName?.contains(term, true) == true)
+            matches && (term.isEmpty() || item.title.contains(term, true) || item.fileName?.contains(term, true) == true)
         }
     }
     val bookmarks = remember(uiState.bookmarks, filter, term) {
-        when (filter) {
+        val links = when (filter) {
             LibraryFilter.All, LibraryFilter.Bookmarks -> uiState.bookmarks
             LibraryFilter.Playlists -> uiState.bookmarks.filter { playlistLink(it.url) }
             else -> emptyList()
-        }.filter { it.title.contains(term, true) || it.url.contains(term, true) }
+        }
+        if (term.isEmpty()) links else links.filter { it.title.contains(term, true) || it.url.contains(term, true) }
     }
     val history = remember(uiState.history, filter, term) {
-        if (filter == LibraryFilter.All || filter == LibraryFilter.History) {
-            uiState.history.filter { it.title.contains(term, true) || it.url.contains(term, true) }
-        } else emptyList()
+        when {
+            filter != LibraryFilter.All && filter != LibraryFilter.History -> emptyList()
+            term.isEmpty() -> uiState.history
+            else -> uiState.history.filter { it.title.contains(term, true) || it.url.contains(term, true) }
+        }
     }
-    // Searching shows every match. Browsing All shows a preview.
-    val preview = filter == LibraryFilter.All && term.isEmpty()
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val listState = rememberLazyListState()

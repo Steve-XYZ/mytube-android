@@ -67,9 +67,7 @@ class DownloadsViewModel(
 
     // The navigation bar is on every screen, so expose only what it needs. Progress ticks
     // must not recompose the browser.
-    val activeCount = repository.observeDownloads()
-        .map { tasks -> tasks.count { it.state == DownloadState.Running || it.state == DownloadState.Queued } }
-        .distinctUntilChanged()
+    val activeCount = repository.observeActiveCount().distinctUntilChanged()
 
     /** Downloads which end while this is collected. Anything already finished is never replayed. */
     val finished: Flow<DownloadTask> = flow {

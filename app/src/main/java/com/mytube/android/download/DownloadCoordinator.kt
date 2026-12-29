@@ -32,8 +32,12 @@ class DownloadCoordinator(
     private val context: Context,
     private val repository: DownloadRepository,
     private val engine: YoutubeDlEngine,
-    private val workManager: WorkManager = WorkManager.getInstance(context),
+    workManager: WorkManager? = null,
 ) : DownloadQueueController {
+    // The activity also requests this coordinator during first composition.
+    // Keep WorkManager initialization out of its constructor and on the IO dispatcher.
+    private val scheduler by lazy { workManager ?: WorkManager.getInstance(context) }
+
     // A retry must not start writing while the cancelled download's files are being cleared.
     private val restartMutex = Mutex()
 
@@ -42,54 +46,61 @@ class DownloadCoordinator(
         formatPreset: DownloadFormatPreset,
         refererUrl: String?,
         fileName: String?,
-    ): DownloadTask {
+    ): DownloadTask = withContext(Dispatchers.IO) {
         val task = repository.create(sourceUrl, formatPreset, refererUrl, fileName)
-        schedule(task.id, ExistingWorkPolicy.KEEP)
-        return task
+        scheduler.schedule(task.id, ExistingWorkPolicy.KEEP)
+        task
     }
 
-    override suspend fun pause(id: String): Boolean = restartMutex.withLock {
+    // Acquire in caller order, then keep the state change, process and file work together.
+    private suspend fun transition(action: suspend () -> Boolean): Boolean = restartMutex.withLock {
+        withContext(Dispatchers.IO) { action() }
+    }
+
+    override suspend fun pause(id: String): Boolean = transition {
         val changed = repository.pause(id)
         if (changed) {
             engine.cancel(id)
-            workManager.cancelUniqueWork(workName(id))
+            scheduler.cancelUniqueWork(workName(id))
         }
         changed
     }
 
-    override suspend fun resume(id: String): Boolean = restartMutex.withLock {
+    override suspend fun resume(id: String): Boolean = transition {
         val changed = repository.resume(id)
         if (changed) {
-            schedule(id, ExistingWorkPolicy.REPLACE)
+            scheduler.schedule(id, ExistingWorkPolicy.REPLACE)
         }
         changed
     }
 
-    override suspend fun cancel(id: String): Boolean = restartMutex.withLock {
+    override suspend fun cancel(id: String): Boolean = transition {
         val changed = repository.cancel(id)
         if (changed) {
             engine.cancel(id)
-            workManager.cancelUniqueWork(workName(id))
+            scheduler.cancelUniqueWork(workName(id))
             // A paused download has no worker left to clear its partial file.
-            withContext(Dispatchers.IO) { partialDownload(context, id).deleteRecursively() }
+            partialDownload(context, id).deleteRecursively()
         }
         changed
     }
 
-    override suspend fun delete(id: String): Boolean = restartMutex.withLock {
+    override suspend fun delete(id: String): Boolean = transition {
         // A stale Remove tap after Retry must not cancel work that is active again.
         val removed = repository.delete(id)
-        if (removed) workManager.cancelUniqueWork(workName(id))
+        if (removed) scheduler.cancelUniqueWork(workName(id))
         removed
     }
 
-    suspend fun restoreQueued() {
+    suspend fun restoreQueued() = withContext(Dispatchers.IO) {
+        // WorkManager also recovers interrupted jobs when there are no Queued rows.
+        val manager = scheduler
         repository.getQueued().forEach { task ->
-            schedule(task.id, ExistingWorkPolicy.KEEP)
+            manager.schedule(task.id, ExistingWorkPolicy.KEEP)
         }
     }
 
-    private fun schedule(id: String, policy: ExistingWorkPolicy) {
+    private fun WorkManager.schedule(id: String, policy: ExistingWorkPolicy) {
         val request = OneTimeWorkRequestBuilder<DownloadWorker>()
             .setInputData(workDataOf(DownloadWorker.DownloadIdKey to id))
             .setConstraints(
@@ -101,7 +112,7 @@ class DownloadCoordinator(
             .addTag("download:$id")
             .build()
 
-        workManager.enqueueUniqueWork(workName(id), policy, request)
+        enqueueUniqueWork(workName(id), policy, request)
     }
 
     private fun workName(id: String): String = "download-$id"

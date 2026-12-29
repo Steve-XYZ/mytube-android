@@ -95,6 +95,26 @@ class DownloadDatabaseTest {
     }
 
     @Test
+    fun navigationBadgeCountsOnlyQueuedAndRunningTasks() = runTest {
+        val badge = repository.observeActiveCount()
+        assertEquals(0, badge.first())
+        val first = repository.create("https://example.invalid/a", DownloadFormatPreset.Video720p, null)
+        val second = repository.create("https://example.invalid/b", DownloadFormatPreset.Video720p, null)
+        assertTrue(repository.claimForRun(first.id, 1))
+        repository.updateProgress(first.id, 65, null)
+        assertEquals(2, badge.first())
+        assertTrue(repository.pause(first.id))
+        assertEquals(1, badge.first())
+        assertTrue(repository.cancel(second.id))
+        assertEquals(0, badge.first())
+        assertTrue(repository.resume(first.id))
+        assertEquals(1, badge.first())
+        assertTrue(repository.claimForRun(first.id, 1))
+        assertTrue(repository.complete(first.id, "content://media/1", "video/mp4", "a.mp4"))
+        assertEquals(0, badge.first())
+    }
+
+    @Test
     fun queueIsFifoAndLimitedToTwoConcurrentDownloads() = runTest {
         val first = repository.create(
             "https://example.com/1",

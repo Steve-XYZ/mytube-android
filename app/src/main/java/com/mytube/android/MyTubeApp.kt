@@ -3,6 +3,9 @@ package com.mytube.android
 import android.content.ClipboardManager
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -133,14 +136,11 @@ fun MyTubeApp(
     val currentDestination = backStack.last() as AppDestination
     // Navigation 3 forgets an entry once it leaves the stack. Tabs keep their filter and scroll.
     val tabStates = rememberSaveableStateHolder()
-    var towardsEnd by remember { mutableStateOf(true) }
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val reselected = remember { MutableSharedFlow<AppDestination>(extraBufferCapacity = 1) }
     val reselections = remember { topLevelDestinations.associateWith { tab -> reselected.filter { it == tab } } }
     val haptics = LocalHapticFeedback.current
     fun navigate(destination: AppDestination) {
-        val from = topLevelDestinations.indexOf(backStack.last())
-        towardsEnd = topLevelDestinations.indexOf(destination) > from
         backStack.navigateTo(destination)
     }
     val view = LocalView.current
@@ -441,8 +441,10 @@ fun MyTubeApp(
                     modifier = if (reviewing != null) Modifier.clearAndSetSemantics {} else Modifier,
                     backStack = backStack,
                     onBack = { if (backStack.size > 1) backStack.removeAt(backStack.lastIndex) },
-                    transitionSpec = { Motion.tabChange(towardsEnd, rtl) },
-                    popTransitionSpec = { Motion.tabChange(towardsEnd = false, rtl) },
+                    // A tab tap goes directly to the new content. Avoid laying out and
+                    // blending two whole destinations while the new list is loading.
+                    transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+                    popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
                     predictivePopTransitionSpec = { Motion.tabChange(towardsEnd = false, rtl) },
                     entryProvider = { key ->
                         when (key) {

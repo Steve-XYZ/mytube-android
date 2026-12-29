@@ -9,6 +9,7 @@
     <string name="account_title">Continue in browser?</string>
     <string name="account_explanation">Sign in, switch accounts or sign out in your browser. Your session stays separate from MyTube tabs and downloads.</string>
     <string name="account_site_explanation">Choose Sign in on the site’s home page. Use its account menu to sign out. This session stays in your browser.</string>
+    <string name="account_choose">Choose a browser</string>
     <string name="account_open">Open browser</string>
     <string name="account_opening">Opening…</string>
     <string name="account_error">No browser available. Install or enable a web browser and try again.</string>

@@ -10,6 +10,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeDownloads(): Flow<List<DownloadTask>>
 
+    @Query("SELECT COUNT(*) FROM downloads WHERE state IN ('Queued', 'Running')")
+    fun observeActiveCount(): Flow<Int>
+
     @Query("SELECT * FROM downloads WHERE id = :id")
     suspend fun get(id: String): DownloadTask?
 

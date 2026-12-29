@@ -163,23 +163,39 @@ class BrowserRuntimeTest {
         assertFalse(history.any { "site.invalid/signin" in it.url })
     }
 
+    // Elapsed to an assertion, including UI synchronization and accessibility polling.
+    // This is a diagnostic upper bound, not a display frame timestamp.
+    private fun stage(name: String, start: Long, end: Long = SystemClock.elapsedRealtime()) {
+        Log.i("MyTubeBench", "stage=$name ms=${end - start}")
+    }
+
+    private fun SemanticsNodeInteraction.timedTap(): Long {
+        var start = 0L
+        performTouchInput {
+            start = SystemClock.elapsedRealtime()
+            click()
+        }
+        return start
+    }
+
     @Test fun blockedNetworkShowsRecoveryAndRetryUsesTheSameTab() {
         disposableOnly()
         val url = "https://offline.invalid/fixture"
         waitFor("focused Home") { activity.hasWindowFocus() }
         rule.runOnIdle { vm.onPageStarted(1, "about:blank") }
         waitFor("offline test tab") { findWebView(activity.window.decorView) != null }
-        rule.runOnIdle {
+        val blockedAt = rule.runOnIdle {
             page = requireNotNull(findWebView(activity.window.decorView))
             // Let Chromium produce the main-frame network error, without doing a DNS lookup.
             page.settings.blockNetworkLoads = true
-            page.loadUrl(url)
+            SystemClock.elapsedRealtime().also { page.loadUrl(url) }
         }
         waitFor("recoverable load failure") {
             val tab = vm.uiState.value.activeTab
             tab.errorMessage != null && !tab.isLoading
         }
         rule.onNodeWithText("Unable to open this page").assertIsDisplayed()
+        stage("network_error", blockedAt)
         rule.runOnIdle {
             val client = page.webViewClient
             page.webViewClient = object : WebViewClient() {
@@ -191,11 +207,12 @@ class BrowserRuntimeTest {
             }
             page.settings.blockNetworkLoads = false
         }
-        rule.onNodeWithText("Try again").performClick()
+        val retryAt = rule.onNodeWithText("Try again").assertIsDisplayed().timedTap()
         waitFor("offline retry recovered") {
             page.title == "Recovered" && page.url == url && vm.uiState.value.activeTab.errorMessage == null
         }
         rule.onNodeWithText("Try again").assertDoesNotExist()
+        stage("network_retry", retryAt)
     }
 
     @Test fun touchNavigationAcrossAllSections() {
@@ -309,9 +326,11 @@ class BrowserRuntimeTest {
         waitFor("focused Home before account handoff") { homeActivity.hasWindowFocus() }
         // Redirect only the OS destination on the emulator. The adjacent intent test
         // independently checks the actual browser target, consent, URL and extras.
+        val dispatched = AtomicReference<Long?>(null)
         val route = object : android.app.Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
                 if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_CHOOSER) {
+                    dispatched.set(SystemClock.elapsedRealtime())
                     intent.setPackage(fixture)
                     intent.setClassName(fixture, "com.mytube.android.ui.browser.OfflineBrowser")
                 }
@@ -329,19 +348,37 @@ class BrowserRuntimeTest {
             }
             error("Offline browser did not show $label")
         }
+        fun showConsent() {
+            val tapped = rule.onNodeWithContentDescription("Google sign-in").assertIsDisplayed().timedTap()
+            rule.onNodeWithText("Continue in browser?").assertIsDisplayed()
+            stage("browser_dialog", tapped)
+        }
         fun visit(action: String, expected: String) {
-            rule.onNodeWithContentDescription("Google sign-in").performTouchInput { click() }
-            rule.onNodeWithText("Open browser").performScrollTo().performClick()
-            assertTrue(button(action).performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            showConsent()
+            val openAt = rule.onNodeWithText("Open browser").performScrollTo().assertIsDisplayed().timedTap()
+            val account = button(action)
+            val visibleAt = SystemClock.elapsedRealtime()
+            stage("browser_dispatch", openAt, requireNotNull(dispatched.getAndSet(null)))
+            stage("browser_handoff", openAt, visibleAt)
+            assertTrue(account.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             button(expected)
+            val backAt = SystemClock.elapsedRealtime()
             assertTrue(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK))
             waitFor("return from offline browser after $action") { homeActivity.hasWindowFocus() }
             rule.onNodeWithContentDescription("Google sign-in").assertIsDisplayed()
             rule.onNodeWithText("Continue in browser?").assertDoesNotExist()
+            stage("browser_return", backAt)
             rule.runOnIdle { assertNull(findWebView(homeActivity.window.decorView)) }
         }
         instrumentation.addMonitor(route)
         try {
+            showConsent()
+            val cancelAt = rule.onNode(hasText("Cancel") and hasAnyAncestor(isDialog()))
+                .performScrollTo().assertIsDisplayed().timedTap()
+            rule.onNodeWithText("Continue in browser?").assertDoesNotExist()
+            rule.onNodeWithContentDescription("Google sign-in").assertIsDisplayed()
+            assertNull(dispatched.get())
+            stage("browser_cancel", cancelAt)
             visit("Mock sign in", "Mock sign out")
             visit("Mock sign out", "Mock sign in")
         } finally {

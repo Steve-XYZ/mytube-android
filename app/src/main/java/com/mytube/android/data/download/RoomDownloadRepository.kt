@@ -15,6 +15,8 @@ class RoomDownloadRepository(
 ) : DownloadRepository {
     override fun observeDownloads(): Flow<List<DownloadTask>> = dao.observeDownloads()
 
+    override fun observeActiveCount(): Flow<Int> = dao.observeActiveCount()
+
     override suspend fun get(id: String): DownloadTask? = dao.get(id)
 
     override suspend fun getQueued(): List<DownloadTask> = dao.getQueued()
