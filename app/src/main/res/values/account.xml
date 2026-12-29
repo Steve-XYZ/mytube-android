@@ -12,6 +12,7 @@
     <string name="account_choose">Choose a browser</string>
     <string name="account_open">Open browser</string>
     <string name="account_opening">Opening…</string>
+    <string name="account_lost">That browser is unavailable. Tap Open browser to try again.</string>
     <string name="account_error">No browser available. Install or enable a web browser and try again.</string>
     <string name="account_cookie_hint">Limit cross-site tracking in MyTube. This setting does not affect your browser.</string>
 </resources>

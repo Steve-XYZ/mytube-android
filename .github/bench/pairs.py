@@ -69,9 +69,14 @@ def tap_frames():
             values.append([elapsed("HandleInputStart", "SyncQueued"),
                            elapsed("PerformTraversalsStart", "DrawStart"),
                            elapsed("SyncQueued", "SwapBuffersCompleted"),
-                           elapsed("IntendedVsync", "FrameCompleted")])
+                           elapsed("IntendedVsync", "FrameCompleted"),
+                           # Fence wait after swap, not GPU execution time. Zero
+                           # or absent timestamps are unavailable on some drivers.
+                           elapsed("SwapBuffersCompleted", "GpuCompleted")
+                           if int(row.get("GpuCompleted", 0)) > 0 and
+                           int(row.get("SwapBuffersCompleted", 0)) > 0 else -1])
         if values:
-            print("US input_to_sync,layout,sync_to_swap,total", values, flush=True)
+            print("US input_to_sync,layout,sync_to_swap,total,fence", values, flush=True)
 
 
 assert shell("getprop", "ro.kernel.qemu") == "1" and shell("getprop", "ro.build.version.sdk") == "34"
@@ -81,7 +86,9 @@ for i, build in enumerate(["base", "head", "head", "base", "base", "head"]):
     assert adb("install", "-r", "-t", str(work / f"{build}.apk")).endswith("Success")
     if not i:
         assert adb("install", "-r", "-t", str(work / "tests.apk")).endswith("Success")
-    print("compile", shell("cmd", "package", "compile", "-m", "speed", "-f", pkg))
+    compiled = shell("cmd", "package", "compile", "-m", "speed", "-f", pkg)
+    print("compile", compiled)
+    assert "Success" in compiled
     assert test(bench + (".PrepareState#seed" if not i else ".PrepareState#verify"))
     adb("logcat", "-c")
     shell("am", "force-stop", pkg)

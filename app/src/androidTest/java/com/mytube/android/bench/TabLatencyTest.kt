@@ -12,6 +12,7 @@ import android.view.MotionEvent
 import android.view.PixelCopy
 import android.view.ViewGroup
 import android.view.Window
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.filters.SdkSuppress
@@ -34,11 +35,17 @@ class TabLatencyTest {
     private fun locate(label: String): Rect {
         val end = SystemClock.uptimeMillis() + 12000
         while (SystemClock.uptimeMillis() < end) {
-            val bounds = automation.rootInActiveWindow?.findAccessibilityNodeInfosByText(label)
-                ?.filter { it.isVisibleToUser && it.text?.toString() == label }
-                ?.map { Rect().apply { it.getBoundsInScreen(this) } }
-                ?.maxByOrNull { it.bottom }
-            if (bounds != null) return bounds
+            // Compose exposes virtual children. Some providers cannot search by text.
+            val matches = mutableListOf<Rect>()
+            fun visit(node: AccessibilityNodeInfo) {
+                if (node.isVisibleToUser && node.text?.toString()?.lines()?.contains(label) == true) {
+                    val rect = Rect().also(node::getBoundsInScreen)
+                    if (!rect.isEmpty) matches.add(rect)
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let(::visit)
+            }
+            automation.rootInActiveWindow?.let(::visit)
+            matches.maxByOrNull { it.bottom }?.let { return it }
             SystemClock.sleep(120)
         }
         error("Missing visible $label")

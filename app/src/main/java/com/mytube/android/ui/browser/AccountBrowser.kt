@@ -163,7 +163,7 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var pending by remember(origin) { mutableStateOf<Job?>(null) }
     var options by remember(origin) { mutableStateOf(emptyList<BrowserOption>()) }
-    var failed by remember(origin) { mutableStateOf(false) }
+    var problem by remember(origin) { mutableStateOf<Int?>(null) }
     fun stopLookup() {
         pending?.cancel()
         pending = null
@@ -177,7 +177,7 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
     }
     fun open(selected: String? = null) {
         if (pending != null || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return
-        failed = false
+        problem = null
         pending = scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) { browsers(context, origin, selected) }
@@ -185,18 +185,20 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
                 val browser = result.singleOrNull()
                 if (browser == null) {
                     options = result
-                    failed = result.isEmpty()
+                    if (result.isEmpty()) {
+                        problem = if (selected == null) R.string.account_error else R.string.account_lost
+                    }
                 } else {
                     context.startActivity(webIntent("$origin/").setPackage(browser.packageName))
                     onDismiss()
                 }
             } catch (_: ActivityNotFoundException) {
-                failed = true
+                problem = R.string.account_lost
             } catch (_: SecurityException) {
-                failed = true
+                problem = R.string.account_lost
             } finally {
                 if (isActive) {
-                    if (failed) options = emptyList()
+                    if (problem != null) options = emptyList()
                     pending = null
                 }
             }
@@ -234,11 +236,13 @@ internal fun BrowserConsent(origin: String, onDismiss: () -> Unit) {
                     stringResource(if (origin == GOOGLE_ORIGIN) R.string.account_explanation else R.string.account_site_explanation),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (failed) Text(
-                    stringResource(R.string.account_error),
-                    Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
-                )
+                problem?.let { message ->
+                    Text(
+                        stringResource(message),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
                 FlowRow(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
