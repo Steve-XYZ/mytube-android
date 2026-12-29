@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 
 data class PublishedMedia(
@@ -86,6 +87,10 @@ class MediaStorePublisher(
                     total += count
                 }
             }
+            output.flush()
+            // Readback can be served from the page cache. Flush MediaStore's
+            // file descriptor before making a durable promise about those bytes.
+            if (output is FileOutputStream) output.fd.sync()
         }
         if (total != length) throw IncompleteSave()
         val digest = hash.digest()
@@ -134,7 +139,12 @@ class MediaStorePublisher(
         ) else arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATA)
         val uri = target.uri
         check(uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY)
-        return checkNotNull(resolver.query(uri, columns, null, null, null)).use {
+        // Ask for our reserved row explicitly even when the provider is still
+        // scanning Downloads during boot. Never enumerate or match other items.
+        val args = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) android.os.Bundle().apply {
+            putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+        } else null
+        return checkNotNull(resolver.query(uri, columns, args, null)).use {
             if (!it.moveToFirst()) return null
             if (modern) {
                 check(it.getString(1) == packageName)

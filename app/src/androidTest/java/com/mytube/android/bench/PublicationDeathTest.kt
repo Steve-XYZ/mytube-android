@@ -40,7 +40,7 @@ class PublicationDeathTest {
     private val resolver get() = app.contentResolver
     private val repo get() = app.container.downloadRepository
     private val receipt get() = app.getSharedPreferences("publication-death-test", Context.MODE_PRIVATE)
-    private val prefix = "mytube-recovery-lab-"
+    private val prefix = "mytube-recovery-lab-${InstrumentationRegistry.getArguments().getString("trial")}-"
     private val formats = mapOf(
         "local.webm" to DownloadFormatPreset.Video1080p,
         "tone.mp3" to DownloadFormatPreset.AudioMp3,
@@ -137,6 +137,22 @@ class PublicationDeathTest {
         // Only production startup may recover the journal. Do not call recovery from this test.
         val rows = withTimeout(45_000) {
             repo.observeDownloads().first { list -> list.size == cases.size && list.all { it.state.isTerminal } }
+        }
+        val observed = publications()
+        for ((stage, asset) in cases) {
+            val testName = name(stage, asset)
+            val uri = Uri.parse(checkNotNull(receipt.getString("$testName-uri", null)))
+            val row = rows.single { it.id == receipt.getString(testName, null) }
+            val inspection = runCatching {
+                resolver.query(uri, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME, MediaStore.MediaColumns.RELATIVE_PATH),
+                    null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) "owner=${cursor.getString(0) == app.packageName} folder=${cursor.getString(1)?.trimEnd('/') == "Download/MyTube"}"
+                    else "absent"
+                }
+            }.getOrNull()
+            val exact = runCatching { resolver.openInputStream(uri)?.use { it.readBytes().contentEquals(bytes(asset)) } }.getOrNull()
+            Log.i("MyTubeBench", "RECOVERY $stage $asset ${row.state} code=${row.errorMessage?.substringAfterLast('[')} " +
+                "pending=${observed[ContentUris.parseId(uri)]} exact=$exact $inspection")
         }
         val accepted = mutableSetOf<Long>()
         for ((stage, asset) in cases) {

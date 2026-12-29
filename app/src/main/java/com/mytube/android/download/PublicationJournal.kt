@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -135,6 +136,26 @@ internal class PublicationJournal(
         }
     }
 
+    // Boot-complete can precede the volume becoming available to MediaStore.
+    // Retry only local lookups, never a transfer or a write. No delay in the normal case.
+    private suspend fun inspectAfterMount(media: PublishedMedia): StoredTarget? {
+        if (android.os.SystemClock.elapsedRealtime() < 120_000L) {
+            for (wait in listOf(250L, 750L, 1_500L)) {
+                if (android.os.Environment.getExternalStorageState() == android.os.Environment.MEDIA_MOUNTED) {
+                    try {
+                        store.inspect(media)?.let { return it }
+                    } catch (_: IllegalStateException) {
+                        // Recheck transiently missing owner/directory metadata. All
+                        // identity checks must still pass on the successful read.
+                    }
+                }
+                delay(wait)
+            }
+        }
+        check(android.os.Environment.getExternalStorageState() == android.os.Environment.MEDIA_MOUNTED)
+        return store.inspect(media)
+    }
+
     // Called both at app startup and before a worker is allowed to transfer.
     // True means this attempt is resolved locally, including an explicit failure.
     suspend fun recover(id: String): Boolean = withContext(Dispatchers.IO) {
@@ -149,7 +170,7 @@ internal class PublicationJournal(
         // Requeued items run this check after the worker has claimed them.
         if (task?.state == DownloadState.Queued) return@withContext false
         val (media, digest) = read(id)
-        val stored = store.inspect(media)
+        val stored = inspectAfterMount(media)
         if (task?.state != DownloadState.Running) {
             when {
                 stored == null -> journal.delete()

@@ -64,7 +64,7 @@ grep 'gallery_open=readable_image_intent_intercepted' "$RUNNER_TEMP/measurements
 for interruption in stop reboot; do
   echo "Recovery trial $interruption"
   adb logcat -c
-  timeout 180 adb shell am instrument -w -e ephemeral true -e phase seed \
+  timeout 180 adb shell am instrument -w -e ephemeral true -e trial "$interruption" -e phase seed \
     -e class "$suite.bench.PublicationDeathTest" "$runner" > "$RUNNER_TEMP/seed.txt" &
   seed=$!
   for i in {1..90}; do
@@ -94,7 +94,7 @@ for interruption in stop reboot; do
     adb shell input keyevent KEYCODE_WAKEUP
     adb shell wm dismiss-keyguard
   fi
-  timeout 120 adb shell am instrument -w -e ephemeral true -e phase verify \
+  timeout 120 adb shell am instrument -w -e ephemeral true -e trial "$interruption" -e phase verify \
     -e class "$suite.bench.PublicationDeathTest" "$runner" | tee "$RUNNER_TEMP/recovered.txt"
   grep -F 'OK (1 test)' "$RUNNER_TEMP/recovered.txt"
   adb logcat -d -s MyTubeBench:I | grep 'PUBLICATION_VERIFIED'
