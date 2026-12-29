@@ -89,6 +89,30 @@ jobs:
             adb shell pm enable "$pkg.dev.test/$pkg.ui.browser.OfflineBrowser"
           fi
           adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg.dev/$pkg.MainActivity"
+          # Sample actual launcher taps outside the instrumented Compose clock.
+          # Read the bottom tabs on this device rather than assuming a screen size.
+          adb shell uiautomator dump /sdcard/mytube-home.xml
+          adb exec-out cat /sdcard/mytube-home.xml > "$RUNNER_TEMP/mytube-home.xml"
+          python - "$RUNNER_TEMP/mytube-home.xml" <<'PY'
+          import re, subprocess, sys, time, xml.etree.ElementTree as ET
+          nodes = list(ET.parse(sys.argv[1]).iter("node"))
+          def point(label):
+              matches = [n for n in nodes if n.get("text") == label and n.get("package") == "com.mytube.android.dev"]
+              if not matches:
+                  return None
+              x1, y1, x2, y2 = map(int, re.findall(r"\d+", matches[-1].get("bounds")))
+              return str((x1+x2)//2), str((y1+y2)//2)
+          taps = [point(label) for label in ("Downloads", "Library", "Settings", "Browser")]
+          if all(taps):
+              subprocess.run(["adb", "shell", "dumpsys", "gfxinfo", "com.mytube.android.dev", "reset"], stdout=subprocess.DEVNULL, check=True)
+              for x, y in taps * 2:
+                  subprocess.run(["adb", "shell", "input", "tap", x, y], check=True)
+                  time.sleep(1.5)
+              print("Sampled eight navigation taps outside instrumentation")
+          else:
+              print("Home tab coordinates unavailable. Skipped standalone frame sample.")
+          PY
+          adb shell dumpsys gfxinfo "$pkg.dev" | grep -E "Total frames|Janky frames|percentile:" | head -8 || true
           adb shell input keyevent KEYCODE_HOME
           adb shell am force-stop "$pkg.dev"
           suite="$pkg.ui.browser.BrowserRuntimeTest,$pkg.ui.browser.DestinationToolbarTest"

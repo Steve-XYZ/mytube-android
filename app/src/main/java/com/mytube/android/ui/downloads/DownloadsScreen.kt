@@ -196,7 +196,9 @@ fun DownloadsScreen(
     LaunchedEffect(sharedRequestId, uiState.pasted) {
         if (sharedRequestId != null || uiState.pasted) {
             filter = DownloadFilter.All
-            listState.scrollToItem(0)
+            // A Share can create this route while the parent is still measuring it.
+            // Request the next layout instead of forcing a nested measurement.
+            listState.requestScrollToItem(0)
             keyboard?.hide()
             // Clearing focus in keyboard mode can refocus the first field immediately.
             if (editingUrl) focusManager.moveFocus(FocusDirection.Next)
