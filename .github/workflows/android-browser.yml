@@ -124,6 +124,8 @@ jobs:
           suite+=",$pkg.data.browser.BrowserDatabaseTest,$pkg.data.download.AppDatabaseMigrationTest"
           adb shell am instrument -w -e ephemeral true -e class "$suite" "$pkg.dev.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
           if adb shell pm path com.google.android.marvin.talkback | grep -q package; then
+            # Run the screen-reader check from a fresh task without stale windows.
+            adb shell am force-stop "$pkg.dev"
             adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService
             adb shell settings put secure accessibility_enabled 1
             sleep 6

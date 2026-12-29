@@ -85,7 +85,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        // This is a one-shot event. Keep the original launch identity across
+        // pause/recreation and don't retain the sender's entire text or extras.
         acceptIntent(intent)
     }
 

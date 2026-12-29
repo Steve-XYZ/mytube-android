@@ -54,8 +54,10 @@ class ShareRuntimeTest {
         assumeTrue(InstrumentationRegistry.getArguments().getString("ephemeral") == "true")
         val repo = (rule.activity.application as MyTubeApplication).container.downloadRepository
         val before = runBlocking { repo.observeDownloads().first() }
+        val launchAction = rule.activity.intent.action
         share(link)
         awaitReview()
+        assertEquals(launchAction, rule.activity.intent.action)
         rule.activityRule.scenario.recreate()
         awaitReview()
         val completed = hasText("Completed (", substring = true) or hasText("Done\n(", substring = true)
