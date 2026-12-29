@@ -32,6 +32,17 @@ jobs:
           echo "$(dirname "$tools")" >> "$GITHUB_PATH"
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           "$tools" "emulator" "system-images;android-34;google_apis;x86_64" > "$RUNNER_TEMP/sdk.log" || { tail -40 "$RUNNER_TEMP/sdk.log"; exit 1; }
+      - name: Build with a generated, offline video fixture
+        run: |
+          if ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          mkdir -p app/src/androidTest/assets
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=240x136:rate=12 -t 12 -c:v libvpx -deadline realtime -b:v 100k app/src/androidTest/assets/local.webm
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+          # Free the build JVM before starting SwiftShader and multiple WebView processes.
+          ./gradlew --stop
       - name: Start an ephemeral API 34 device
         run: |
           sudo chgrp "$(id -gn)" /dev/kvm
@@ -65,15 +76,6 @@ jobs:
           done
           tail -50 "$RUNNER_TEMP/emulator.log"
           exit 1
-      - name: Build with a generated, offline video fixture
-        run: |
-          if ! command -v ffmpeg; then
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends ffmpeg
-          fi
-          mkdir -p app/src/androidTest/assets
-          ffmpeg -loglevel error -f lavfi -i testsrc2=size=240x136:rate=12 -t 12 -c:v libvpx -deadline realtime -b:v 100k app/src/androidTest/assets/local.webm
-          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Check browser, clipboard, and queue on Android
         run: |
           adb install -r -t app/build/outputs/apk/debug/*x86_64*.apk
@@ -121,7 +123,12 @@ jobs:
           suite+=",$pkg.ui.downloads.DownloadsScreenTest,$pkg.ui.library.LibraryScreenTest"
           suite+=",$pkg.data.settings.DataStoreSettingsRepositoryTest"
           suite+=",$pkg.data.browser.BrowserDatabaseTest,$pkg.data.download.AppDatabaseMigrationTest"
+          # Show the last test reached even if the emulator exits mid-suite.
+          adb logcat -T 1 -s TestRunner:I MyTubeRuntime:I AndroidRuntime:E &
+          trace=$!
+          trap 'kill "$trace" 2>/dev/null || true' EXIT
           adb shell am instrument -w -e ephemeral true -e class "$suite" "$pkg.dev.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests.txt"
+          grep -Eq 'OK \([1-9][0-9]* tests\)' "$RUNNER_TEMP/tests.txt"
           if adb shell pm path com.google.android.marvin.talkback | grep -q package; then
             # Run the screen-reader check from a fresh task without stale windows.
             adb shell am force-stop "$pkg.dev"
@@ -132,6 +139,11 @@ jobs:
             adb shell am instrument -w -e ephemeral true -e talkback true -e class "$pkg.ui.browser.BrowserRuntimeTest#selectingTheCurrentAddressDoesNotCreateADraft" "$pkg.dev.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/focus.txt"
           fi
           adb shell dumpsys window | grep -m1 mCurrentFocus || true
-          adb logcat -d -s MyTubeRuntime:I AndroidRuntime:E
           if [[ -f "$RUNNER_TEMP/focus.txt" ]]; then grep -F 'OK (1 test)' "$RUNNER_TEMP/focus.txt"; fi
-          grep -Eq 'OK \([1-9][0-9]* tests\)' "$RUNNER_TEMP/tests.txt"
+      - name: Diagnose emulator loss
+        if: failure()
+        run: |
+          free -h
+          df -h "$RUNNER_TEMP"
+          adb devices
+          tail -40 "$RUNNER_TEMP/emulator.log" || true

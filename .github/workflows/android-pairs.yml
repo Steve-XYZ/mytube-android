@@ -55,6 +55,8 @@ jobs:
               fi
             )
           done
+          # Match the browser job's resource isolation before running the emulator.
+          ./gradlew --stop
           sha256sum "$RUNNER_TEMP"/*.apk
       - name: Sample both builds on the same Android 14 software renderer
         run: |
