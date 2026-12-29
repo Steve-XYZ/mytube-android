@@ -122,6 +122,15 @@ interface DownloadDao {
 
     @Query(
         """
+        UPDATE downloads SET state = 'Queued', etaSeconds = NULL, updatedAt = :updatedAt,
+            progress = CASE WHEN :restart THEN 0 ELSE progress END
+        WHERE id = :id AND state = 'Running'
+        """,
+    )
+    suspend fun requeueInterrupted(id: String, updatedAt: Long, restart: Boolean): Int
+
+    @Query(
+        """
         UPDATE downloads
         SET state = 'Paused', etaSeconds = NULL, updatedAt = :updatedAt
         WHERE id = :id AND state IN ('Queued', 'Running')
@@ -133,7 +142,7 @@ interface DownloadDao {
         """
         UPDATE downloads
         SET state = 'Cancelled', etaSeconds = NULL, updatedAt = :updatedAt
-        WHERE id = :id AND state NOT IN ('Completed', 'Cancelled')
+        WHERE id = :id AND state IN ('Queued', 'Running', 'Paused')
         """,
     )
     suspend fun markCancelled(id: String, updatedAt: Long): Int

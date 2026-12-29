@@ -18,7 +18,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // Only fixed, local messages go to the UI. Never echo URLs, server text or response headers.
-internal class DirectFileException(val reason: String) : IllegalArgumentException(reason)
+internal class DirectFileException(
+    val reason: String,
+    val status: Int? = null,
+    val canRetry: Boolean = true,
+) : IllegalArgumentException(reason)
 
 /** Anonymous, byte-for-byte transfers. A retry starts a new request without assuming range support. */
 class ImageDownloadEngine(
@@ -138,9 +142,7 @@ class ImageDownloadEngine(
                             current = URI(current).resolve(location).toString()
                             null
                         }
-                        401, 403 -> throw DirectFileException("The site denied access. Choose a public file.")
-                        404, 410 -> throw DirectFileException("The file wasn't found. Copy a fresh link.")
-                        else -> throw DirectFileException("The site couldn't send this file. Try again later.")
+                        else -> throw directResponseFailure(status)
                     }
                 } catch (error: Exception) {
                     // An interrupted stream can throw an IOException after the user tapped Cancel.

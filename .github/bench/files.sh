@@ -19,7 +19,18 @@ run_fixture() {
 for variant in baseline candidate; do
   apk=base
   version=12
-  if [[ "$variant" == candidate ]]; then apk=head; version=13; fi
+  if [[ "$variant" == candidate ]]; then
+    # Preserve the generated baseline files through the previous Preview source as well.
+    adb install -r -t "$RUNNER_TEMP/previous.apk" | grep Success
+    adb shell dumpsys package "$pkg" | grep "versionCode=13 "
+    adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/$suite.MainActivity"
+    variant=previous
+    run_fixture bench.LegacyFailureTest 1
+    variant=candidate
+    adb shell am force-stop "$pkg"
+    apk=head
+    version=14
+  fi
   adb install -r -t "$RUNNER_TEMP/$apk.apk" | grep Success
   adb shell dumpsys package "$pkg" | grep "versionCode=$version "
   if [[ "$variant" == baseline ]]; then
@@ -29,8 +40,10 @@ for variant in baseline candidate; do
   adb shell cmd package compile -m speed -f "$pkg" | grep Success
   adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/$suite.MainActivity"
   adb shell am force-stop "$pkg"
+  if [[ "$variant" == candidate ]]; then run_fixture bench.LegacyFailureTest 1; fi
   run_fixture bench.DirectFileTest 1
 done
+run_fixture bench.VideoRecoveryTest 1
 run_fixture download.DirectValidationTest 4
 run_fixture bench.DirectGalleryTest 1
 adb logcat -d -s MyTubeBench:I > "$RUNNER_TEMP/measurements.txt"

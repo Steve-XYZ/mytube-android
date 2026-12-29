@@ -17,17 +17,30 @@ data class DownloadedMedia(
     val title: String,
 )
 
+interface VideoDownloadEngine {
+    suspend fun download(
+        id: String,
+        sourceUrl: String,
+        formatPreset: DownloadFormatPreset,
+        outputDirectory: File,
+        onMetadata: suspend (title: String) -> Unit,
+        onProgress: (progress: Int, etaSeconds: Long?) -> Unit,
+    ): DownloadedMedia
+
+    fun cancel(id: String)
+}
+
 class YoutubeDlEngine(
     context: Context,
     private val updateStore: YtDlpUpdateStore = YtDlpUpdateStore(context),
     private val now: () -> Long = System::currentTimeMillis,
-) {
+) : VideoDownloadEngine {
     private val appContext = context.applicationContext
     private val initializationMutex = Mutex()
     @Volatile
     private var initialized = false
 
-    suspend fun download(
+    override suspend fun download(
         id: String,
         sourceUrl: String,
         formatPreset: DownloadFormatPreset,
@@ -79,7 +92,7 @@ class YoutubeDlEngine(
         DownloadedMedia(file = result, title = title)
     }
 
-    fun cancel(id: String) {
+    override fun cancel(id: String) {
         if (initialized) {
             YoutubeDL.getInstance().destroyProcessById(id)
         }

@@ -92,6 +92,7 @@ internal fun ImageGalleryContent(
 ) {
     var selected by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
+    var denied by remember { mutableStateOf(emptyMap<String, String>()) }
     var bitmap by remember(selected, attempt) { mutableStateOf<Bitmap?>(null) }
     var failure by remember(selected, attempt) { mutableStateOf<String?>(null) }
     val unavailable = stringResource(R.string.picture_preview_unavailable)
@@ -102,7 +103,8 @@ internal fun ImageGalleryContent(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: DirectFileException) {
-            failure = error.reason
+            if (error.canRetry) failure = error.reason
+            else denied = denied + (url to error.reason)
         } catch (_: Exception) {
             failure = unavailable
         }
@@ -149,6 +151,7 @@ internal fun ImageGalleryContent(
                 val label = remember(image) { image.publicLabel() } ?: stringResource(R.string.picture_index, index + 1)
                 val expanded = selected == image.url
                 val added = image.url in state.queuedImages
+                val refusal = denied[image.url]
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -161,13 +164,14 @@ internal fun ImageGalleryContent(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             val toggle = stringResource(when {
-                                !expanded -> R.string.picture_preview
+                                !expanded || refusal != null -> R.string.picture_preview
                                 failure != null -> R.string.downloads_retry
                                 bitmap == null -> R.string.action_cancel
                                 else -> R.string.picture_hide
                             })
                             val toggleLabel = stringResource(R.string.action_item, toggle, label)
                             OutlinedButton(
+                                enabled = refusal == null,
                                 onClick = {
                                     if (expanded && failure != null) {
                                         attempt++
@@ -180,15 +184,15 @@ internal fun ImageGalleryContent(
                             val action = stringResource(if (added) R.string.picture_added else R.string.picture_save)
                             val actionLabel = stringResource(R.string.action_item, action, label)
                             Button(
-                                enabled = !added, onClick = { onDownload(image) },
+                                enabled = !added && refusal == null, onClick = { onDownload(image) },
                                 modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = actionLabel },
                             ) {
                                 Text(action)
                             }
                         }
-                        if (expanded) {
+                        if (expanded || refusal != null) {
                             val data = bitmap
-                            val message = failure
+                            val message = refusal ?: failure
                             when {
                                 message != null -> Text(
                                     message, Modifier.semantics { liveRegion = LiveRegionMode.Polite },

@@ -8,6 +8,8 @@ import com.mytube.android.data.browser.AppDatabase
 import com.mytube.android.data.settings.DataStoreSettingsRepository
 import com.mytube.android.download.DownloadQueueController
 import com.mytube.android.ui.downloads.DownloadsViewModel
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -259,5 +261,53 @@ class DownloadDatabaseTest {
         )
 
         assertEquals("https://example.com/gallery", repository.get(task.id)?.refererUrl)
+    }
+
+    @Test
+    fun interruptedWorkerReleasesSlotAndOnlyOneRetrySurvivesReopening() = runTest {
+        val id = repository.create("https://fixture.invalid/owned.webm", DownloadFormatPreset.Video1080p, null).id
+        assertTrue(repository.claimForRun(id, 1))
+        repository.updateProgress(id, 40, 123)
+        assertTrue(repository.requeueInterrupted(id))
+        val reopened = RoomDownloadRepository(database, database.downloadDao())
+        val queued = reopened.getQueued().single()
+        assertEquals(id, queued.id)
+        assertEquals(40, queued.progress)
+        assertEquals(null, queued.etaSeconds)
+        assertTrue(reopened.claimForRun(id, 1))
+        assertTrue(reopened.fail(id, "The connection timed out. [FILE/TIMEOUT]"))
+        assertFalse(reopened.requeueInterrupted(id))
+        val attempts = List(2) { async { reopened.resume(id) } }.awaitAll()
+        assertEquals(1, attempts.count { it })
+        assertEquals(null, reopened.getQueued().single().errorMessage)
+        assertTrue(reopened.pause(id))
+        assertFalse(reopened.requeueInterrupted(id))
+        assertTrue(reopened.cancel(id))
+        assertFalse(reopened.requeueInterrupted(id))
+        assertEquals(DownloadState.Cancelled, reopened.get(id)?.state)
+    }
+
+    @Test
+    fun directInterruptionRestartsProgressAndLateActionsCannotRequeueDenials() = runTest {
+        val id = repository.create("https://fixture.invalid/owned.png", DownloadFormatPreset.ImageOriginal, null).id
+        assertTrue(repository.claimForRun(id, 1))
+        repository.updateProgress(id, 80, null)
+        assertTrue(repository.requeueInterrupted(id))
+        assertEquals(0, repository.getQueued().single().progress)
+        for (message in listOf(
+            "The site denied access. [FILE/ACCESS-403]",
+            "This media is restricted. Try a publicly accessible link.",
+        )) {
+            val task = repository.getQueued().firstOrNull() ?: repository.create(
+                "https://fixture.invalid/prior", DownloadFormatPreset.Video1080p, null,
+            )
+            assertTrue(repository.claimForRun(task.id, 1))
+            assertTrue(repository.fail(task.id, message))
+            assertFalse(repository.requeueInterrupted(task.id))
+            assertFalse(repository.cancel(task.id))
+            assertFalse(repository.resume(task.id))
+            assertEquals(DownloadState.Failed, repository.get(task.id)?.state)
+            assertTrue(repository.delete(task.id))
+        }
     }
 }

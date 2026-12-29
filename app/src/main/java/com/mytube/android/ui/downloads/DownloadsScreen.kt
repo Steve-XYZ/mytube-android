@@ -111,6 +111,8 @@ import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.download.DownloadSource
 import com.mytube.android.download.isOriginalFile
+import com.mytube.android.download.permitsRetry
+import com.mytube.android.download.LegacyRestriction
 import com.mytube.android.ui.components.CompletedMediaRow
 import com.mytube.android.ui.components.EmptyStateCard
 import com.mytube.android.ui.components.ItemActions
@@ -715,7 +717,7 @@ private fun DownloadCard(
             DownloadStatus(task, original)
             task.errorMessage?.let { message ->
                 Text(
-                    text = message,
+                    text = if (message == LegacyRestriction) stringResource(R.string.downloads_legacy_access) else message,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -735,7 +737,8 @@ private fun DownloadCard(
                     val label = if (original) R.string.direct_restart else R.string.downloads_resume
                     label to onResume
                 }
-                DownloadState.Failed, DownloadState.Cancelled -> R.string.downloads_retry to onResume
+                DownloadState.Failed -> if (permitsRetry(task.errorMessage)) R.string.downloads_retry to onResume else null
+                DownloadState.Cancelled -> R.string.downloads_retry to onResume
                 DownloadState.Completed -> null
             }
             Spacer(Modifier.height(4.dp))

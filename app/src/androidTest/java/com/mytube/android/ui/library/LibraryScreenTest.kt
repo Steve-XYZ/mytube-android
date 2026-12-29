@@ -229,6 +229,7 @@ private class StubDownloadRepository(
         fileName: String,
     ) = false
     override suspend fun fail(id: String, message: String) = false
+    override suspend fun requeueInterrupted(id: String) = false
     override suspend fun pause(id: String) = false
     override suspend fun resume(id: String) = false
     override suspend fun cancel(id: String) = false

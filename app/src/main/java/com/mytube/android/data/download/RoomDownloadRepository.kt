@@ -3,6 +3,7 @@ package com.mytube.android.data.download
 import androidx.room.withTransaction
 import com.mytube.android.data.browser.AppDatabase
 import com.mytube.android.download.isOriginalFile
+import com.mytube.android.download.permitsRetry
 import com.mytube.android.download.isValidDownloadName
 import java.net.URI
 import java.util.UUID
@@ -87,11 +88,17 @@ class RoomDownloadRepository(
     override suspend fun fail(id: String, message: String): Boolean =
         dao.markFailed(id, message, now()) > 0
 
+    override suspend fun requeueInterrupted(id: String): Boolean = database.withTransaction {
+        val task = dao.get(id) ?: return@withTransaction false
+        dao.requeueInterrupted(id, now(), task.isOriginalFile()) > 0
+    }
+
     override suspend fun pause(id: String): Boolean =
         dao.markPaused(id, now()) > 0
 
     override suspend fun resume(id: String): Boolean = database.withTransaction {
         val task = dao.get(id) ?: return@withTransaction false
+        if (task.state == DownloadState.Failed && !permitsRetry(task.errorMessage)) return@withTransaction false
         if ((task.state == DownloadState.Failed || task.state == DownloadState.Cancelled) &&
             dao.hasActive(task.sourceUrl, task.formatPreset)
         ) throw DownloadAlreadyQueuedException()

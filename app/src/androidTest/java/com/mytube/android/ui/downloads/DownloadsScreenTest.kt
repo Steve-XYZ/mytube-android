@@ -59,6 +59,24 @@ class DownloadsScreenTest {
     }
 
     @Test
+    fun oldAmbiguousFailureDoesNotPromiseRetryOrAssertARestriction() {
+        val old = DownloadTask(
+            id = "legacy", sourceUrl = sourceUrl, title = "Local video",
+            formatPreset = DownloadFormatPreset.Video1080p, state = DownloadState.Failed,
+            errorMessage = "This media is restricted. Try a publicly accessible link.",
+            createdAt = 1, updatedAt = 2,
+        )
+        state.value = state.value.copy(downloads = listOf(old))
+        showCompactScreen(theme = ThemeMode.Dark, height = 488)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToKey(old.id)
+        composeRule.onNodeWithText("An earlier version", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Remove Local video from queue")
+            .performScrollTo().assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(old.id), deleted) }
+    }
+
+    @Test
     fun failedTaskCanRetryAndRepeatedShareRevealsFormWithoutSubmitting() {
         val failed = DownloadTask(
             id = "failed",

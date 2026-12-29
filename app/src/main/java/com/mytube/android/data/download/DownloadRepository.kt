@@ -29,6 +29,7 @@ interface DownloadRepository {
         fileName: String,
     ): Boolean
     suspend fun fail(id: String, message: String): Boolean
+    suspend fun requeueInterrupted(id: String): Boolean
     suspend fun pause(id: String): Boolean
     suspend fun resume(id: String): Boolean
     suspend fun cancel(id: String): Boolean

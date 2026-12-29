@@ -31,6 +31,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -68,8 +69,11 @@ class DownloadWorker(
             }
         }
         val outputDirectory = partialDownload(applicationContext, downloadId)
+        var stage = DownloadStage.START
+        var failed = false
         try {
-            val downloaded = transfer(task, outputDirectory)
+            val downloaded = transfer(task, outputDirectory) { stage = it }
+            stage = DownloadStage.SAVE
             val transfer = currentCoroutineContext().job
             val completed = publishAndRecord(
                 publish = { publisher.publish(downloaded.file, task.fileName) { transfer.ensureActive() } },
@@ -92,18 +96,26 @@ class DownloadWorker(
             engine.cancel(downloadId)
             throw cancelled
         } catch (cancelled: YoutubeDL.CanceledException) {
-            repository.fail(downloadId, "The download was interrupted.")
+            currentCoroutineContext().ensureActive()
+            failed = repository.fail(downloadId, "The download was interrupted.")
             Result.success()
         } catch (error: Throwable) {
-            if (repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))) {
+            currentCoroutineContext().ensureActive()
+            failed = repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset, stage))
+            if (failed) {
                 FinishedNotifier.failed(applicationContext, downloadId, repository.get(downloadId)?.title ?: task.title)
             }
             Result.failure()
         } finally {
             // Only resumable media can use partial data. A direct file always restarts,
             // including when paused after verification but before publication.
+            val stopped = !currentCoroutineContext().isActive
             withContext(NonCancellable + Dispatchers.IO) {
-                if (task.isOriginalFile() || repository.get(downloadId)?.state?.isTerminal != false) {
+                // WorkManager reschedules constraint stops. A stop must not overwrite
+                // an explicit pause, cancellation, published file or denied request.
+                if (stopped) repository.requeueInterrupted(downloadId)
+                // A quick Retry may have changed Failed to Queued before this cleanup.
+                if (failed || task.isOriginalFile() || repository.get(downloadId)?.state?.isTerminal != false) {
                     outputDirectory.deleteRecursively()
                 }
             }
@@ -113,7 +125,11 @@ class DownloadWorker(
 
     // Keep both foreground startup and progress inside the worker's failure handler.
     // This scope drains the last update before publication and propagates child failures.
-    private suspend fun transfer(task: DownloadTask, outputDirectory: File): DownloadedMedia = coroutineScope {
+    private suspend fun transfer(
+        task: DownloadTask,
+        outputDirectory: File,
+        stage: (DownloadStage) -> Unit,
+    ): DownloadedMedia = coroutineScope {
         val downloadId = task.id
         // Existing queue rows may predate the account URL filter.
         if (!DownloadSource.isSafe(task.sourceUrl)) throw InvalidDownloadSource()
@@ -145,6 +161,7 @@ class DownloadWorker(
                 }
             }
             if (originalFile) {
+                stage(DownloadStage.FILE)
                 val metadata: suspend (String) -> Unit = { repository.updateTitle(downloadId, it) }
                 val result = if (task.formatPreset == DownloadFormatPreset.AudioMp3) {
                     imageEngine.downloadMp3(task.sourceUrl, outputDirectory, metadata, onProgress)
@@ -158,12 +175,16 @@ class DownloadWorker(
                 }
                 result
             } else {
+                stage(DownloadStage.INFO)
                 engine.download(
                     id = downloadId,
                     sourceUrl = task.sourceUrl,
                     formatPreset = task.formatPreset,
                     outputDirectory = outputDirectory,
-                    onMetadata = { title -> repository.updateTitle(downloadId, title) },
+                    onMetadata = { title ->
+                        repository.updateTitle(downloadId, title)
+                        stage(DownloadStage.FILE)
+                    },
                     onProgress = onProgress,
                 )
             }
@@ -286,8 +307,8 @@ internal suspend fun <T> publishAndRecord(
     }
 }
 
-private class InvalidDownloadSource : Exception()
-private class DownloadForegroundException : Exception()
+internal class InvalidDownloadSource : Exception()
+internal class DownloadForegroundException : Exception()
 
 internal suspend fun requireDownloadForeground(start: suspend () -> Unit) {
     try {
@@ -297,49 +318,5 @@ internal suspend fun requireDownloadForeground(start: suspend () -> Unit) {
     } catch (_: Exception) {
         // Do not pass system exception text or notification details to the UI.
         throw DownloadForegroundException()
-    }
-}
-
-internal fun downloadErrorMessage(error: Throwable, preset: DownloadFormatPreset): String {
-    if (error is DirectFileException) return error.reason
-    if (error is InvalidDownloadSource) {
-        return "This link cannot be downloaded. Add a direct HTTPS media link without account information."
-    }
-    if (error is SecurityException || error.message?.contains("destination file") == true) {
-        return "Android couldn’t save this file. Check storage access and free space, then retry."
-    }
-    if (error is DownloadForegroundException) {
-        return "Android couldn’t run this download. Keep MyTube open and tap Retry."
-    }
-    if (error is VideoHeightException) {
-        return if (error.height != null && error.height > error.limit) {
-            "This video is ${error.height}p, above your ${error.limit}p limit. Add it again with a higher limit or Best video."
-        } else {
-            "MyTube couldn't verify the video resolution. To save it without a limit, add it again with Best video."
-        }
-    }
-    val message = error.message.orEmpty().lowercase()
-    return when {
-        "requested format is not available" in message && preset.maxHeight != null ->
-            "No video is available within your ${preset.maxHeight}p limit. Add the link again with Best video."
-        "requested format is not available" in message ->
-            "This format isn't available. Add the link again with a different format."
-        "no space left" in message || "enospc" in message ->
-            "There isn't enough storage. Free up space and retry."
-        "image is larger than 50 mb" in message -> "This image exceeds 50 MB. Choose a smaller image."
-        "not an image" in message -> "This link doesn't point to an image. Choose another image."
-        "http error 404" in message || "http 404" in message ->
-            "The file wasn't found. Open the page and copy a fresh link."
-        "http error 403" in message || "http 403" in message ->
-            "The site denied access. Open the page and check whether the link still works."
-        "private video" in message || "sign in" in message || "age-restricted" in message ->
-            "This media is restricted. Try a publicly accessible link."
-        error is java.net.SocketTimeoutException || error is java.net.ConnectException ||
-            error is java.net.NoRouteToHostException ||
-            "network" in message || "connection" in message || "resolve" in message ||
-            "timed out" in message || error is java.net.UnknownHostException ->
-            "Check your internet connection and retry."
-        "unsupported url" in message -> "This link isn't supported. Try the original media page."
-        else -> "Download failed. Check that the link opens in Browser, then retry."
     }
 }

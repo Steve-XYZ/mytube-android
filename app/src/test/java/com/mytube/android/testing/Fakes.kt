@@ -119,6 +119,7 @@ class FakeDownloads : DownloadRepository, DownloadQueueController {
             createdAt = time, updatedAt = time,
         ).also { task -> tasks.update { it + task } }
     }
+    override suspend fun requeueInterrupted(id: String) = false
     override suspend fun pause(id: String) = true.also { set(id, DownloadState.Paused) }
     override suspend fun resume(id: String) = true.also { set(id, DownloadState.Queued) }
     override suspend fun cancel(id: String) = true.also { set(id, DownloadState.Cancelled) }

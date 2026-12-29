@@ -32,7 +32,7 @@ interface DownloadQueueController {
 class DownloadCoordinator(
     private val context: Context,
     private val repository: DownloadRepository,
-    private val engine: YoutubeDlEngine,
+    private val engine: VideoDownloadEngine,
     workManager: WorkManager? = null,
 ) : DownloadQueueController {
     // The activity also requests this coordinator during first composition.
