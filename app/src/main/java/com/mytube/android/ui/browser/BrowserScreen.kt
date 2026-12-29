@@ -98,13 +98,12 @@ import com.mytube.android.ui.theme.Motion
 fun BrowserRoute(
     viewModel: BrowserViewModel,
     session: BrowserSession,
-    blockThirdPartyCookies: Boolean,
-    saveBrowsingHistory: Boolean,
+    saveBrowsingHistory: () -> Boolean,
     imageGalleryEnabled: Boolean,
     onMessage: (String) -> Unit,
     onDownloadRequested: (String) -> Unit,
     onReviewMedia: (BrowserTab) -> Unit,
-    onImageDownloadRequested: (DetectedPageImage, String) -> Unit,
+    onImageDownloadRequested: (DetectedPageImage) -> Unit,
     onLinkCopied: () -> Unit,
     onPaste: () -> Unit,
     onViewDownloads: () -> Unit,
@@ -114,7 +113,6 @@ fun BrowserRoute(
     val bookmarkAdded = stringResource(R.string.notice_bookmark_added)
 
     SideEffect {
-        session.blockThirdPartyCookies = blockThirdPartyCookies
         session.callbacks = BrowserSessionCallbacks(
             onPageStarted = viewModel::onPageStarted,
             onPageCommitted = viewModel::onPageCommitted,
@@ -124,10 +122,11 @@ fun BrowserRoute(
                     tabId = tabId,
                     url = url,
                     title = title,
-                    saveHistory = saveBrowsingHistory,
+                    saveHistory = saveBrowsingHistory(),
                 )
             },
             onPageError = viewModel::onPageError,
+            onSignInRequested = viewModel::requestSignIn,
             onDownloadRequested = onDownloadRequested,
             onMediaResourceDetected = viewModel::onMediaResourceDetected,
             onRendererGone = viewModel::onRendererGone,
@@ -161,6 +160,7 @@ fun BrowserRoute(
         }
     }
 
+    uiState.signInOrigin?.let { BrowserConsent(it, viewModel::dismissSignIn) }
     BrowserScreen(
         uiState = uiState,
         session = session,
@@ -218,7 +218,7 @@ fun BrowserRoute(
         },
         onDismissImageGallery = viewModel::dismissImageGallery,
         onDownloadPageImage = { image ->
-            uiState.imageGallery.pageUrl?.let { pageUrl -> onImageDownloadRequested(image, pageUrl) }
+            if (uiState.imageGallery.pageUrl != null) onImageDownloadRequested(image)
         },
         onViewDownloads = {
             viewModel.dismissImageGallery()
@@ -312,17 +312,31 @@ fun BrowserScreen(
             }
             // One blank tab is the start page itself. A strip saying so is noise.
             val hasTabs = !home || uiState.showHome || uiState.tabs.size > 1
-            if (hasTabs) TabRow(uiState, onSelectTab, onCloseTab, onAddTab, home = home) {
-                if (uiState.showHome) {
-                    IconButton(onClick = navigateBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward, "Return to page")
-                    }
-                }
-                if (!home) {
-                    BookmarkAction(isBookmarked, onToggleBookmark)
-                    if (imageGalleryEnabled) GalleryAction(onScanPageImages)
-                    if (activeTab.detectedMedia != null) {
-                        SiteDownloadAction(onDownloadDetectedMedia)
+            if (hasTabs) BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val origin = remember(activeTab.url) { pageOrigin(activeTab.url) }
+                val mediaActions = (if (imageGalleryEnabled) 48.dp else 0.dp) +
+                    (if (activeTab.detectedMedia != null) 48.dp else 0.dp)
+                // Reserve 128 dp for the tab title and close target, even with both media actions.
+                val compact = maxWidth < 128.dp + 16.dp + 144.dp + mediaActions
+                Column {
+                    TabRow(uiState, onSelectTab, onCloseTab, onAddTab, home = home) {
+                        if (uiState.showHome) {
+                            IconButton(onClick = navigateBack) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, "Return to page")
+                            }
+                        }
+                        if (!home) {
+                            if (compact && origin != null) {
+                                CompactPageActions(origin, isBookmarked, onToggleBookmark)
+                            } else {
+                                if (origin != null) SiteBrowserAction(origin)
+                                BookmarkAction(isBookmarked, onToggleBookmark)
+                            }
+                            if (imageGalleryEnabled) GalleryAction(onScanPageImages)
+                            if (activeTab.detectedMedia != null) {
+                                SiteDownloadAction(onDownloadDetectedMedia)
+                            }
+                        }
                     }
                 }
             }

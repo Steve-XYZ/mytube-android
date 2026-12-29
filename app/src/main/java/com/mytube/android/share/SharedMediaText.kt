@@ -16,15 +16,16 @@ object SharedMediaText {
         val trimmed = text?.trim().orEmpty()
         if (trimmed.isEmpty()) return null
 
-        val candidates = buildList {
-            DownloadSource.normalize(trimmed)?.let(::add)
-            webUrl.findAll(trimmed).forEach { match ->
-                val candidate = match.value.trimEnd(*trailingPunctuation)
-                DownloadSource.normalize(candidate)?.let(::add)
-            }
-        }.distinct()
-
-        return candidates.firstOrNull(MediaUrlClassifier::isLikelyMediaUrl)
-            ?: candidates.firstOrNull()
+        // Share is handled on the launch thread. Stop at the first recognized link instead
+        // of parsing the rest of a long caption or retaining a list of unrelated addresses.
+        var fallback = DownloadSource.normalize(trimmed)
+        if (fallback != null && MediaUrlClassifier.isLikelyMediaUrl(fallback)) return fallback
+        for (match in webUrl.findAll(trimmed)) {
+            val candidate = DownloadSource.normalize(match.value.trimEnd(*trailingPunctuation)) ?: continue
+            if (candidate == fallback) continue
+            if (MediaUrlClassifier.isLikelyMediaUrl(candidate)) return candidate
+            if (fallback == null) fallback = candidate
+        }
+        return fallback
     }
 }

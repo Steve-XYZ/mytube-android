@@ -40,7 +40,12 @@ class RoomDownloadRepository(
             createdAt = timestamp,
             updatedAt = timestamp,
         )
-        dao.insert(task)
+        // The visible list can lag behind another confirmation or a notification action.
+        // Check and insert atomically without changing the schema or completed history.
+        database.withTransaction {
+            if (dao.hasActive(sourceUrl, formatPreset)) throw DownloadAlreadyQueuedException()
+            dao.insert(task)
+        }
         return task
     }
 
@@ -82,8 +87,13 @@ class RoomDownloadRepository(
     override suspend fun pause(id: String): Boolean =
         dao.markPaused(id, now()) > 0
 
-    override suspend fun resume(id: String): Boolean =
+    override suspend fun resume(id: String): Boolean = database.withTransaction {
+        val task = dao.get(id) ?: return@withTransaction false
+        if ((task.state == DownloadState.Failed || task.state == DownloadState.Cancelled) &&
+            dao.hasActive(task.sourceUrl, task.formatPreset)
+        ) throw DownloadAlreadyQueuedException()
         dao.markQueued(id, now()) > 0
+    }
 
     override suspend fun cancel(id: String): Boolean =
         dao.markCancelled(id, now()) > 0

@@ -27,7 +27,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.action.ViewActions.click as espressoClick
 import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
 import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
@@ -55,6 +55,7 @@ class BrowserRuntimeTest {
     private val activity get() = rule.activity
     private val vm get() = ViewModelProvider(activity)[BrowserViewModel::class.java]
     private lateinit var page: WebView
+    private val blockedPost = AtomicReference<Int>()
 
     private fun disposableOnly() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("ephemeral") == "true")
@@ -91,6 +92,11 @@ class BrowserRuntimeTest {
             val client = page.webViewClient
             page.webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+                    val intercepted = client.shouldInterceptRequest(view, request)
+                    if (request.isForMainFrame && request.method == "POST") {
+                        blockedPost.set(intercepted?.statusCode ?: 0)
+                    }
+                    if (intercepted != null) return intercepted
                     val body = if (request.isForMainFrame) html else ""
                     return WebResourceResponse("text/html", "UTF-8", body.byteInputStream())
                 }
@@ -114,6 +120,185 @@ class BrowserRuntimeTest {
         rule.onNodeWithText("YouTube").performScrollTo().performClick()
         waitFor("Home destination commit") { page.url == "$home/" && vm.uiState.value.activeTab.destination() != null }
         rule.onNodeWithContentDescription("Edit address, $home").assertIsDisplayed()
+    }
+
+    @Test fun privacyChangesReachAHiddenWebViewBeforeLateFinish() {
+        launchFixture("<title>Privacy fixture</title>")
+        val app = (activity.application as MyTubeApplication).container
+        val settings = app.settingsRepository
+        val initial = runBlocking { settings.settings.first() }
+        val cookies = android.webkit.CookieManager.getInstance()
+        val lateUrl = "$home/late-finish"
+        rule.runOnIdle {
+            page.evaluateJavascript("history.replaceState({}, '', '/late-finish')", null)
+        }
+        waitFor("local history state") { vm.uiState.value.activeTab.url == lateUrl }
+        rule.onNode(hasText("Settings") and hasClickAction()).performClick()
+        try {
+            runBlocking {
+                settings.setSaveBrowsingHistory(false)
+                settings.setBlockThirdPartyCookies(false)
+            }
+            waitFor("retained tab reflects settings") { cookies.acceptThirdPartyCookies(page) }
+            rule.runOnIdle { page.webViewClient.onPageFinished(page, lateUrl) }
+            runBlocking { settings.setBlockThirdPartyCookies(true) }
+            waitFor("retained tab blocks third parties again") { !cookies.acceptThirdPartyCookies(page) }
+            assertFalse(runBlocking { app.browserRepository.observeHistory().first() }.any { it.url == lateUrl })
+        } finally {
+            runBlocking {
+                settings.setSaveBrowsingHistory(initial.saveBrowsingHistory)
+                settings.setBlockThirdPartyCookies(initial.blockThirdPartyCookies)
+            }
+        }
+    }
+
+    @Test fun formPostsToAccountPagesAreNotSent() {
+        launchFixture("""<title>Local fixture</title>
+            <form method="POST" action="https://site.invalid/signin"></form>""")
+        rule.runOnIdle { page.evaluateJavascript("document.forms[0].submit()", null) }
+        waitFor("account form intercepted before network") { blockedPost.get() != null }
+        assertEquals(204, blockedPost.get().toInt())
+        val app = (activity.application as MyTubeApplication).container
+        val history = runBlocking { app.browserRepository.observeHistory().first() }
+        assertFalse(history.any { "site.invalid/signin" in it.url })
+    }
+
+    @Test fun blockedNetworkShowsRecoveryAndRetryUsesTheSameTab() {
+        disposableOnly()
+        val url = "https://offline.invalid/fixture"
+        waitFor("focused Home") { activity.hasWindowFocus() }
+        rule.runOnIdle { vm.onPageStarted(1, "about:blank") }
+        waitFor("offline test tab") { findWebView(activity.window.decorView) != null }
+        rule.runOnIdle {
+            page = requireNotNull(findWebView(activity.window.decorView))
+            // Let Chromium produce the main-frame network error, without doing a DNS lookup.
+            page.settings.blockNetworkLoads = true
+            page.loadUrl(url)
+        }
+        waitFor("recoverable load failure") {
+            val tab = vm.uiState.value.activeTab
+            tab.errorMessage != null && !tab.isLoading
+        }
+        rule.onNodeWithText("Unable to open this page").assertIsDisplayed()
+        rule.runOnIdle {
+            val client = page.webViewClient
+            page.webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest) =
+                    WebResourceResponse("text/html", "UTF-8", "<title>Recovered</title>".byteInputStream())
+                override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) =
+                    client.onPageStarted(view, url, icon)
+                override fun onPageFinished(view: WebView, url: String) = client.onPageFinished(view, url)
+            }
+            page.settings.blockNetworkLoads = false
+        }
+        rule.onNodeWithText("Try again").performClick()
+        waitFor("offline retry recovered") {
+            page.title == "Recovered" && page.url == url && vm.uiState.value.activeTab.errorMessage == null
+        }
+        rule.onNodeWithText("Try again").assertDoesNotExist()
+    }
+
+    @Test fun touchNavigationAcrossAllSections() {
+        disposableOnly()
+        waitFor("focused Home") { activity.hasWindowFocus() }
+        val window = activity.window
+        val durations = java.util.concurrent.CopyOnWriteArrayList<Long>()
+        val late = java.util.concurrent.atomic.AtomicInteger()
+        val dropped = java.util.concurrent.atomic.AtomicInteger()
+        val listener = android.view.Window.OnFrameMetricsAvailableListener { _, frame, skipped ->
+            val duration = frame.getMetric(android.view.FrameMetrics.TOTAL_DURATION)
+            val deadline = frame.getMetric(android.view.FrameMetrics.DEADLINE)
+            dropped.addAndGet(skipped)
+            if (duration > 0 && deadline > 0) {
+                durations.add(duration)
+                if (duration > deadline) late.incrementAndGet()
+            }
+        }
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        rule.runOnIdle { window.addOnFrameMetricsAvailableListener(listener, handler) }
+        try {
+            repeat(2) {
+                for (label in listOf("Downloads", "Library", "Settings", "Browser")) {
+                    val tab = rule.onNode(hasText(label) and hasClickAction())
+                    tab.assertIsDisplayed().performTouchInput { click() }
+                    tab.assertIsSelected()
+                }
+            }
+        } finally {
+            rule.runOnIdle { window.removeOnFrameMetricsAvailableListener(listener) }
+        }
+        // Diagnostics, not a device performance threshold. Compose tests also advance animation time.
+        val times = durations.sorted()
+        if (times.isNotEmpty()) {
+            Log.i("MyTubeRuntime", "Eight tab taps: ${times.size} frames, ${late.get()} past deadline, " +
+                "${dropped.get()} missing, p50=${times[times.size / 2] / 1e6}ms p95=${times[(times.size - 1)*95/100] / 1e6}ms")
+        }
+    }
+
+    @Test fun accountConsentUsesOnlyTheBrowserAndKeepsTheTab() {
+        disposableOnly()
+        waitFor("focused Home") { activity.hasWindowFocus() }
+        val launched = java.util.concurrent.LinkedBlockingQueue<Intent>()
+        // Intercept both ACTION_VIEW and the chooser. Never start an external app or
+        // contact a provider, even on images with a real browser already installed.
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): android.app.Instrumentation.ActivityResult? {
+                if (intent.action != Intent.ACTION_VIEW && intent.action != Intent.ACTION_CHOOSER) return null
+                launched.add(intent)
+                return android.app.Instrumentation.ActivityResult(android.app.Activity.RESULT_CANCELED, null)
+            }
+        }
+        fun confirm(origin: String) {
+            rule.onNode(hasText(origin) and hasAnyAncestor(isDialog())).performScrollTo().assertIsDisplayed()
+            assertTrue(launched.isEmpty())
+            rule.onNodeWithText("Open browser").performScrollTo().performClick()
+            rule.waitUntil(10000) { launched.isNotEmpty() }
+            val intent = launched.remove()
+            val request = if (intent.action == Intent.ACTION_CHOOSER) {
+                requireNotNull(intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT))
+            } else intent
+            assertEquals(Intent.ACTION_VIEW, request.action)
+            assertTrue(request.hasCategory(Intent.CATEGORY_BROWSABLE))
+            assertFalse(request.`package`.isNullOrBlank())
+            assertEquals("$origin/", request.dataString)
+            assertNull(request.extras)
+            assertNull(request.clipData)
+            rule.onNodeWithText("Continue in browser?").assertDoesNotExist()
+        }
+        instrumentation.addMonitor(monitor)
+        try {
+            val shortcut = rule.onNodeWithContentDescription("Google sign-in")
+            shortcut.assertIsDisplayed().performTouchInput { click() }
+            rule.onNodeWithText("Continue in browser?").assertIsDisplayed()
+            back()
+            rule.onNodeWithText("Open browser").assertDoesNotExist()
+            shortcut.performClick()
+            confirm("https://accounts.google.com")
+            rule.runOnIdle { assertNull(findWebView(activity.window.decorView)) }
+            rule.onNode(hasText("Settings") and hasClickAction()).performClick()
+            rule.onNodeWithText("YouTube in browser").performScrollTo().performClick()
+            confirm(home)
+            rule.onNode(hasText("Browser") and hasClickAction()).performClick()
+            launchFixture("<title>Local fixture</title><p>Offline</p>")
+            rule.runOnIdle {
+                page.evaluateJavascript(
+                    "location.href='https://accounts.google.com/ServiceLogin?continue=fixture'", null,
+                )
+            }
+            waitFor("clean site handoff") { vm.uiState.value.signInOrigin == home }
+            confirm(home)
+            rule.runOnIdle {
+                assertSame(page, findWebView(activity.window.decorView))
+                assertEquals("$home/", page.url)
+            }
+            val app = (activity.application as MyTubeApplication).container
+            val history = runBlocking { app.browserRepository.observeHistory().first() }
+            assertFalse(history.any { "accounts.google.com" in it.url || "continue=fixture" in it.url })
+            assertTrue(launched.isEmpty())
+            Log.i("MyTubeRuntime", "Verified Home, Back, Settings and redirected sign-in, browser intents intercepted")
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
     }
 
     @Test fun homeMobileRedirectAndTabReturnKeepCompactControls() {
@@ -453,7 +638,7 @@ class BrowserRuntimeTest {
             })
         }
         waitFor("visible video frame") { rendered.get() }
-        onView(isAssignableFrom(WebView::class.java)).perform(click())
+        onView(isAssignableFrom(WebView::class.java)).perform(espressoClick())
         SystemClock.sleep(1000)
         rule.runOnIdle {
             page.evaluateJavascript(
@@ -536,6 +721,8 @@ class BrowserRuntimeTest {
         }
         // Record and block the handoff before Android opens a player or chooser.
         val monitor = instrumentation.addMonitor(filter, null, true)
+        val chooser = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER), null, true)
+        var published = true
         try {
             runBlocking {
                 assertTrue(repo.claimForRun(task.id, 1))
@@ -576,16 +763,29 @@ class BrowserRuntimeTest {
             rule.onNodeWithContentDescription("Remove download Local test movie").performClick()
             rule.onNodeWithText("Cancel").performClick()
             rule.onNodeWithText("Local test movie").performClick()
+            waitFor("local video handoff") { monitor.hits == 1 }
+            rule.onNodeWithContentDescription("More options for Local test movie").performClick()
+            rule.onNodeWithText("Share").performClick()
+            waitFor("local share chooser") { chooser.hits == 1 }
+
+            // Simulate removal in Files while the thumbnail and MyTube record still exist.
+            app.mediaStorePublisher.delete(movie.uri)
+            published = false
+            rule.onNodeWithText("Local test movie").performClick()
+            awaitText("Can’t read this file. It may have been moved or deleted.")
             assertEquals(1, monitor.hits)
-            Log.i("MyTubeRuntime", "Verified settings, filters, local WebM duration and video handoff")
+            assertEquals(1, chooser.hits)
+            assertNotNull(runBlocking { repo.get(task.id) })
+            Log.i("MyTubeRuntime", "Verified local WebM duration, play/share handoffs and missing file recovery")
         } finally {
             instrumentation.removeMonitor(monitor)
+            instrumentation.removeMonitor(chooser)
             runBlocking {
                 repo.delete(task.id)
                 app.settingsRepository.setThemeMode(ThemeMode.System)
                 app.settingsRepository.setDefaultDownloadFormat(DownloadFormatPreset.Video720p)
             }
-            app.mediaStorePublisher.delete(movie.uri)
+            if (published) app.mediaStorePublisher.delete(movie.uri)
             fixture.delete()
         }
     }

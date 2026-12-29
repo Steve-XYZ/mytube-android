@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="account_settings">Accounts</string>
+    <string name="account_summary">Sign in, switch accounts and sign out in your browser. MyTube tabs and downloads stay separate.</string>
+    <string name="account_google">Google sign-in</string>
+    <string name="account_youtube">YouTube in browser</string>
+    <string name="account_site">Open site in browser</string>
+    <string name="account_more">Browser and bookmark options</string>
+    <string name="account_title">Continue in browser?</string>
+    <string name="account_explanation">Sign in or switch accounts there. Your browser keeps the session separate from MyTube tabs and downloads. To sign out, use the account menu there.</string>
+    <string name="account_site_explanation">Open the site’s home page and choose Sign in there. Your browser keeps the session separate from MyTube tabs and downloads. Use the site’s account menu to sign out.</string>
+    <string name="account_open">Open browser</string>
+    <string name="account_opening">Opening…</string>
+    <string name="account_error">No browser available. Install or enable a web browser and try again.</string>
+    <string name="account_cookie_hint">Limit cross-site tracking in MyTube. This setting does not affect your browser.</string>
+</resources>

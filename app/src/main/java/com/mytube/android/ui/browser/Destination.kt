@@ -23,6 +23,7 @@ internal fun pageOrigin(url: String?): String? {
     val uri = url?.let { runCatching { URI(it) }.getOrNull() } ?: return null
     if (!uri.scheme.equals("https", ignoreCase = true) || uri.rawUserInfo != null) return null
     val host = uri.host?.lowercase() ?: return null
+    if (uri.port != -1 && uri.port !in 1..65535) return null
     val port = if (uri.port == -1) "" else ":${uri.port}"
     if (!uri.rawAuthority.equals(host + port, ignoreCase = true)) return null
     return "https://" + host + if (uri.port == 443) "" else port

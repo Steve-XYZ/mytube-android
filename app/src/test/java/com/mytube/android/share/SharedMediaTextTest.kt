@@ -27,6 +27,20 @@ class SharedMediaTextTest {
     }
 
     @Test
+    fun `a sign in link cannot fill Quick add via share or paste`() {
+        val movie = "https://sample.invalid/movie.mp4"
+        for (link in listOf(
+            "https://accounts.google.com/signin?continue=$movie",
+            "https://sample.invalid/movie.mp4?code=example&state=example",
+            "https://sample.invalid/movie.mp4#access_token=example",
+        )) {
+            assertNull(SharedMediaText.extractDownloadUrl("Account $link"))
+            assertEquals(PasteResult.Unsupported, recognizedLink(link))
+            assertEquals(movie, SharedMediaText.extractDownloadUrl("Account $link Movie $movie"))
+        }
+    }
+
+    @Test
     fun `accepts a safe schemeless url when shared alone`() {
         assertEquals(
             "https://vimeo.com/12345",

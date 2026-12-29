@@ -59,3 +59,9 @@
 -keep class androidx.compose.foundation.layout.SizeKt { public *; }
 -keep class androidx.compose.foundation.layout.BoxKt { public *; }
 -keep class androidx.activity.compose.LocalActivityResultRegistryOwner { public *; }
+
+# Instrumented history and migration tests call the repositories and Room builders directly.
+-keep class com.mytube.android.data.browser.RoomBrowserRepository { public *; }
+-keep interface com.mytube.android.data.browser.BrowserRepository { *; }
+-keep class com.mytube.android.data.browser.AppDatabase** { *; }
+-keep class androidx.room.RoomDatabase$Builder { public *; }

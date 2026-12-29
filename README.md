@@ -2,7 +2,23 @@
 
 Android version of [MyTube](https://github.com/Steve-XYZ/mytube).
 
-## Status: Phase 5 — media library and page image gallery
+## Accounts and privacy
+
+Tap the profile icon on Home for Google, or open **Settings → Accounts** for
+YouTube. For other sites, use **Open site in browser** in the page controls.
+Check the displayed HTTPS origin before opening the browser. MyTube opens the
+site root without forwarding embedded sign-in redirects or callbacks. Choose
+**Sign in** there. Switch accounts or sign out using the site's account menu.
+Android Back or Recents returns to MyTube.
+
+The browser owns the session. MyTube does not sign you in to its embedded tabs,
+receive account tokens or use the browser session for downloads. Common sign-in
+links offer this handoff automatically. Sites with custom login forms may need
+the manual page action. Use only media you own or have permission to save.
+Image downloads do not copy WebView cookies or page URLs, so a site requiring
+that context may decline the request.
+
+## Features
 
 The real application lives in `app/` and now provides:
 

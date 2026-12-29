@@ -21,6 +21,17 @@ interface DownloadDao {
 
     @Query(
         """
+        SELECT EXISTS (
+            SELECT 1 FROM downloads
+            WHERE sourceUrl = :sourceUrl AND formatPreset = :format
+              AND state IN ('Queued', 'Running', 'Paused')
+        )
+        """,
+    )
+    suspend fun hasActive(sourceUrl: String, format: DownloadFormatPreset): Boolean
+
+    @Query(
+        """
         SELECT COUNT(*) FROM downloads
         WHERE state = 'Running' AND id != :id
         """,
@@ -90,7 +101,7 @@ interface DownloadDao {
         UPDATE downloads
         SET state = 'Failed', etaSeconds = NULL, errorMessage = :message,
             updatedAt = :updatedAt
-        WHERE id = :id AND state IN ('Queued', 'Running')
+        WHERE id = :id AND state = 'Running'
         """,
     )
     suspend fun markFailed(id: String, message: String, updatedAt: Long): Int

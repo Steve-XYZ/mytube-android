@@ -48,13 +48,13 @@ class DownloadCoordinator(
         return task
     }
 
-    override suspend fun pause(id: String): Boolean {
+    override suspend fun pause(id: String): Boolean = restartMutex.withLock {
         val changed = repository.pause(id)
         if (changed) {
             engine.cancel(id)
             workManager.cancelUniqueWork(workName(id))
         }
-        return changed
+        changed
     }
 
     override suspend fun resume(id: String): Boolean = restartMutex.withLock {
@@ -76,9 +76,11 @@ class DownloadCoordinator(
         changed
     }
 
-    override suspend fun delete(id: String): Boolean {
-        workManager.cancelUniqueWork(workName(id))
-        return repository.delete(id)
+    override suspend fun delete(id: String): Boolean = restartMutex.withLock {
+        // A stale Remove tap after Retry must not cancel work that is active again.
+        val removed = repository.delete(id)
+        if (removed) workManager.cancelUniqueWork(workName(id))
+        removed
     }
 
     suspend fun restoreQueued() {

@@ -170,6 +170,33 @@ class DownloadDatabaseTest {
     }
 
     @Test
+    fun retryAndUndoCannotDuplicateAnActiveReAddButOtherFormatsAndHistoryAreAllowed() = runTest {
+        val link = "https://example.invalid/clip"
+        val format = DownloadFormatPreset.Video720p
+        val failed = repository.create(link, format, null).id
+        assertTrue(repository.claimForRun(failed, 1))
+        assertTrue(repository.fail(failed, "Interrupted"))
+        val cancelled = repository.create(link, format, null).id
+        assertTrue(repository.cancel(cancelled))
+        val current = repository.create(link, format, null).id
+        assertTrue(repository.pause(current))
+        assertTrue(runCatching { repository.create(link, format, null) }.exceptionOrNull() is DownloadAlreadyQueuedException)
+        listOf(failed, cancelled).forEach { id ->
+            assertTrue(runCatching { repository.resume(id) }.exceptionOrNull() is DownloadAlreadyQueuedException)
+        }
+        assertEquals(DownloadState.Failed, repository.get(failed)?.state)
+        assertEquals(DownloadState.Cancelled, repository.get(cancelled)?.state)
+        assertEquals(DownloadState.Paused, repository.get(current)?.state)
+        assertTrue(repository.resume(current))
+        assertTrue(repository.claimForRun(current, 1))
+        repository.create(link, DownloadFormatPreset.AudioMp3, null)
+        assertTrue(repository.complete(current, "content://downloads/1", "video/mp4", "clip.mp4"))
+        assertTrue(repository.resume(failed))
+        assertFalse(repository.fail(failed, "Late failure from interrupted attempt"))
+        assertEquals(2, repository.getQueued().size)
+    }
+
+    @Test
     fun resumedImageStartsOver() = runTest {
         val id = repository.create("https://example.com/a.png", DownloadFormatPreset.ImageOriginal, null).id
         assertTrue(repository.claimForRun(id, maxConcurrent = 2))
@@ -204,7 +231,7 @@ class DownloadDatabaseTest {
     }
 
     @Test
-    fun imageDownloadKeepsItsPageReferer() = runTest {
+    fun legacyImageRowsWithAPageRefererRemainReadable() = runTest {
         val task = repository.create(
             sourceUrl = "https://cdn.example.com/photo.jpg",
             formatPreset = DownloadFormatPreset.ImageOriginal,

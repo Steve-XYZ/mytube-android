@@ -2,6 +2,9 @@ package com.mytube.android.data.download
 
 import kotlinx.coroutines.flow.Flow
 
+/** A second add, retry or undo conflicts with an active download in the same format. */
+internal class DownloadAlreadyQueuedException : IllegalStateException()
+
 interface DownloadRepository {
     fun observeDownloads(): Flow<List<DownloadTask>>
     suspend fun get(id: String): DownloadTask?

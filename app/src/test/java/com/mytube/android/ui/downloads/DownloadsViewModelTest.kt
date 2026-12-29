@@ -6,6 +6,7 @@ import com.mytube.android.testing.FakeDownloads
 import com.mytube.android.testing.FakeSettingsRepository
 import com.mytube.android.testing.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -59,16 +60,16 @@ class DownloadsViewModelTest {
     }
 
     @Test
-    fun `an image is queued with its page and only once`() = runTest {
+    fun `an image is queued only once and without a page address`() = runTest {
         val results = mutableListOf<String?>()
         val image = "https://example.org/sky.png"
-        model.enqueueImage(image, "https://example.org/gallery") { results += it }
+        model.enqueueImage(image) { results += it }
         downloads.set(downloads.tasks.value.single().id, DownloadState.Completed)
-        model.enqueueImage(image, "https://example.org/gallery") { results += it }
+        model.enqueueImage(image) { results += it }
 
         val task = downloads.tasks.value.single()
         assertEquals(DownloadFormatPreset.ImageOriginal, task.formatPreset)
-        assertEquals("https://example.org/gallery", task.refererUrl)
+        assertEquals(null, task.refererUrl)
         assertEquals(null, results.first())
         assertNotNull(results.last())
     }
@@ -78,5 +79,38 @@ class DownloadsViewModelTest {
         val clip = downloads.create("https://example.org/clip", DownloadFormatPreset.Video720p, null, null)
         model.cancel(clip.id) { model.resume(clip.id) }
         assertEquals(DownloadState.Queued, downloads.get(clip.id)?.state)
+    }
+
+    @Test
+    fun `image account links and insecure URLs never enter the queue`() = runTest {
+        val errors = mutableListOf<String?>()
+        model.enqueueImage("https://accounts.google.com/ServiceLogin") { errors += it }
+        model.enqueueImage("http://example.invalid/sky.png") { errors += it }
+        assertEquals(2, errors.filterNotNull().size)
+        assertEquals(0, downloads.tasks.value.size)
+    }
+
+    @Test
+    fun `permission result from earlier share cannot queue or clear repeated same link`() = runTest {
+        val link = "https://example.invalid/clip"
+        val format = DownloadFormatPreset.Video720p
+        model.updateSourceUrl(link, 41)
+        model.updateSourceUrl(link, 42)
+        model.enqueue(link, format, 41)
+        assertEquals(0, downloads.tasks.value.size)
+        assertEquals(link, model.uiState.first { it.sharedRequestId == 42L }.sourceUrl)
+        model.enqueue(link, format, 42)
+        assertEquals(link, downloads.tasks.value.single().sourceUrl)
+    }
+
+    @Test
+    fun `changing format while waiting for permission requires a fresh confirmation`() = runTest {
+        val link = "https://example.invalid/clip"
+        model.updateSourceUrl(link)
+        model.selectFormat(DownloadFormatPreset.AudioMp3)
+        model.enqueue(link, DownloadFormatPreset.Video720p)
+        assertEquals(0, downloads.tasks.value.size)
+        model.enqueue(link, DownloadFormatPreset.AudioMp3)
+        assertEquals(DownloadFormatPreset.AudioMp3, downloads.tasks.value.single().formatPreset)
     }
 }

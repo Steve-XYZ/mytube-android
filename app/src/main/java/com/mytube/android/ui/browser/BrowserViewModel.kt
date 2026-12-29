@@ -55,6 +55,7 @@ data class BrowserUiState(
     val bookmarks: List<Bookmark> = emptyList(),
     val imageGallery: ImageGalleryUiState = ImageGalleryUiState(),
     val showHome: Boolean = false,
+    val signInOrigin: String? = null,
 ) {
     val activeTab: BrowserTab
         get() = tabs.first { it.id == activeTabId }
@@ -108,6 +109,16 @@ class BrowserViewModel(
 
     fun requestNavigation(value: String = mutableUiState.value.address): Boolean {
         val url = BrowserAddress.normalize(value) ?: return false
+        signInOrigin(url)?.let { origin ->
+            mutableUiState.update { state ->
+                state.copy(
+                    address = if (state.showHome) "" else state.activeTab.url.orEmpty(),
+                    navigationRequest = null,
+                    signInOrigin = origin,
+                )
+            }
+            return true
+        }
         // An explicit address or Library link can enter the same site as a Home shortcut.
         // Never derive this from a title, resource callback, or unsolicited redirect.
         val origin = pageOrigin(url)
@@ -118,6 +129,7 @@ class BrowserViewModel(
         mutableUiState.update { state ->
             state.copy(
                 showHome = false,
+                signInOrigin = null,
                 tabs = state.tabs.map { tab ->
                     if (tab.id == state.activeTabId) tab.copy(homeLink = homeLink, committedOrigin = null) else tab
                 },
@@ -130,6 +142,19 @@ class BrowserViewModel(
             )
         }
         return true
+    }
+
+    fun requestSignIn(tabId: Long, origin: String) {
+        if (origin != pageOrigin(origin)) return
+        updateTab(tabId) { it.copy(isLoading = false, progress = 100) }
+        mutableUiState.update { state ->
+            if (state.activeTabId != tabId || state.showHome || state.signInOrigin != null) state
+            else state.copy(signInOrigin = origin)
+        }
+    }
+
+    fun dismissSignIn() {
+        mutableUiState.update { it.copy(signInOrigin = null) }
     }
 
     fun consumeNavigationRequest(requestId: Long) {
@@ -213,6 +238,7 @@ class BrowserViewModel(
     }
 
     fun onPageStarted(tabId: Long, url: String) {
+        if (signInOrigin(url) != null) return
         updateTab(tabId) {
             it.copy(
                 url = url,
@@ -243,6 +269,7 @@ class BrowserViewModel(
     ) {
         updateTab(tabId) { tab ->
             val urlChanged = url != null && url != tab.url
+            if (urlChanged && signInOrigin(requireNotNull(url)) != null) return@updateTab tab
             tab.copy(
                 url = url ?: tab.url,
                 committedOrigin = tab.committedOrigin?.takeUnless { url == null || (urlChanged && it != pageOrigin(url)) },
@@ -259,7 +286,9 @@ class BrowserViewModel(
                 },
             )
         }
-        url?.let { updateAddressForActiveTab(tabId, it) }
+        if (url != null && mutableUiState.value.tabs.firstOrNull { it.id == tabId }?.url == url) {
+            updateAddressForActiveTab(tabId, url)
+        }
     }
 
     fun onPageFinished(
@@ -268,6 +297,7 @@ class BrowserViewModel(
         title: String?,
         saveHistory: Boolean,
     ) {
+        if (signInOrigin(url) != null) return
         val pageFailed = mutableUiState.value.tabs
             .firstOrNull { it.id == tabId }
             ?.errorMessage != null

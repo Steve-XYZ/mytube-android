@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
@@ -108,9 +109,12 @@ import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
+import com.mytube.android.download.DownloadSource
 import com.mytube.android.ui.components.CompletedMediaRow
 import com.mytube.android.ui.components.EmptyStateCard
 import com.mytube.android.ui.components.ItemActions
+
+private data class QuickAddRequest(val url: String, val format: DownloadFormatPreset, val shareId: Long?)
 
 @Composable
 fun DownloadsRoute(
@@ -123,19 +127,19 @@ fun DownloadsRoute(
     onShare: (DownloadTask) -> Unit,
     onOpenSource: (String) -> Unit,
     onUndo: (String, () -> Unit) -> Unit,
+    resume: (String) -> Unit,
     reselected: Flow<*>,
     offersCopiedLinks: Boolean = false,
 ) {
     val cancelled = stringResource(R.string.notice_cancelled)
     val storageDenied = stringResource(R.string.notice_storage_denied)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val requestDownload = downloadPermissionGate<Pair<String, DownloadFormatPreset>>(
+    val requestDownload = downloadPermissionGate<QuickAddRequest>(
         onDenied = { onMessage(storageDenied) },
     ) { request, notificationsDisabled ->
-        viewModel.enqueue(request.first, request.second)
+        viewModel.enqueue(request.url, request.format, request.shareId)
         if (notificationsDisabled) onMessage("Progress notifications are disabled.")
     }
-
     LaunchedEffect(viewModel) {
         viewModel.messages.collect(onMessage)
     }
@@ -149,10 +153,10 @@ fun DownloadsRoute(
             viewModel.updateSourceUrl(it)
         },
         onFormatSelected = viewModel::selectFormat,
-        onEnqueue = { requestDownload(uiState.sourceUrl to uiState.formatPreset) },
+        onEnqueue = { requestDownload(QuickAddRequest(uiState.sourceUrl, uiState.formatPreset, uiState.sharedRequestId)) },
         onPause = viewModel::pause,
-        onResume = viewModel::resume,
-        onCancel = { id -> viewModel.cancel(id) { onUndo(cancelled) { viewModel.resume(id) } } },
+        onResume = resume,
+        onCancel = { id -> viewModel.cancel(id) { onUndo(cancelled) { resume(id) } } },
         onDelete = viewModel::delete,
         onOpen = onOpen,
         onShare = onShare,
@@ -384,7 +388,7 @@ private fun QuickAdd(
     val shape = RoundedCornerShape(12.dp)
     val input = remember { FocusRequester() }
     val format = remember { FocusRequester() }
-    var needsLink by remember(uiState.sourceUrl) { mutableStateOf(false) }
+    var validationError by remember(uiState.sourceUrl, uiState.sharedRequestId) { mutableStateOf<Int?>(null) }
     val highlighted = colors.onSurface.copy(alpha = 0.07f).compositeOver(colors.surface)
     val compact = LocalDensity.current.fontScale > 1.2f
     // With a queue on screen the form is one line until there is a link to download.
@@ -414,13 +418,14 @@ private fun QuickAdd(
             lineHeight = 20.sp,
             fontWeight = FontWeight.SemiBold,
         )
+        val inputError = (error ?: validationError)?.let { stringResource(it) }
         UrlInput(uiState, onSourceUrlChanged, onPaste, {
             if (it) editing = true
             onFocusChanged(it)
-        }, error != null || needsLink, input, format)
-        if (needsLink && error == null) {
+        }, inputError, input, format)
+        if (inputError != null && error == null) {
             Text(
-                stringResource(R.string.downloads_missing_link),
+                inputError,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = colors.error, style = MaterialTheme.typography.bodySmall,
             )
@@ -445,8 +450,10 @@ private fun QuickAdd(
                     AddDownloadButton(
                         submitting = uiState.isSubmitting,
                         onEnqueue = {
-                            if (uiState.sourceUrl.isBlank()) {
-                                needsLink = true
+                            // Validate locally before asking Android for storage or notification access.
+                            if (DownloadSource.normalize(uiState.sourceUrl) == null) {
+                                validationError = if (uiState.sourceUrl.isBlank()) R.string.downloads_missing_link
+                                    else R.string.downloads_invalid_link
                                 input.requestFocus()
                             } else {
                                 onEnqueue()
@@ -465,7 +472,7 @@ private fun UrlInput(
     onSourceUrlChanged: (String) -> Unit,
     onPaste: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
-    isError: Boolean,
+    inputError: String?,
     input: FocusRequester,
     format: FocusRequester,
 ) {
@@ -475,7 +482,7 @@ private fun UrlInput(
     val label = stringResource(R.string.downloads_url_label)
     var focused by remember { mutableStateOf(false) }
     val outline = when {
-        isError -> colors.error
+        inputError != null -> colors.error
         focused -> colors.primary
         else -> colors.onSurface.copy(alpha = 0.24f)
     }
@@ -510,7 +517,10 @@ private fun UrlInput(
                         focused = it.isFocused
                         onFocusChanged(it.isFocused)
                     }
-                    .semantics { contentDescription = label },
+                    .semantics {
+                        contentDescription = label
+                        if (inputError != null) error(inputError)
+                    },
                 decorationBox = { field ->
                     Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                         if (uiState.sourceUrl.isEmpty()) {

@@ -16,8 +16,9 @@ import androidx.work.workDataOf
 import com.mytube.android.MainActivity
 import com.mytube.android.MyTubeApplication
 import com.mytube.android.R
-import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.data.download.DownloadState
+import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.data.download.isTerminal
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
@@ -43,9 +44,12 @@ class DownloadWorker(
     private val publisher = application.container.mediaStorePublisher
     private var activeDownloadId: String? = null
 
-    override suspend fun doWork(): Result = coroutineScope {
-        val downloadId = inputData.getString(DownloadIdKey)
-            ?: return@coroutineScope Result.failure()
+    override suspend fun doWork(): Result {
+        val downloadId = inputData.getString(DownloadIdKey) ?: return Result.failure()
+        return DownloadAttempts.run(downloadId) { runAttempt(downloadId) }
+    }
+
+    private suspend fun runAttempt(downloadId: String): Result = coroutineScope {
         activeDownloadId = downloadId
         val task = repository.get(downloadId)
             ?: return@coroutineScope Result.failure()
@@ -62,12 +66,55 @@ class DownloadWorker(
                 Result.success()
             }
         }
-        setForeground(createForegroundInfo(task.title, 0, null))
-
         val outputDirectory = partialDownload(applicationContext, downloadId)
+        try {
+            val downloaded = transfer(task, outputDirectory)
+            val completed = publishAndRecord(
+                publish = { publisher.publish(downloaded.file, task.fileName) },
+                record = { published ->
+                    repository.complete(
+                        id = downloadId,
+                        outputUri = published.uri.toString(),
+                        outputMimeType = published.mimeType,
+                        fileName = published.fileName,
+                    )
+                },
+                discard = { published -> publisher.delete(published.uri) },
+            )
+            if (completed) {
+                val title = repository.get(downloadId)?.title ?: task.title
+                FinishedNotifier.saved(applicationContext, downloadId, title)
+            }
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            engine.cancel(downloadId)
+            throw cancelled
+        } catch (cancelled: YoutubeDL.CanceledException) {
+            repository.fail(downloadId, "The download was interrupted.")
+            Result.success()
+        } catch (error: Throwable) {
+            if (repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))) {
+                FinishedNotifier.failed(applicationContext, downloadId, repository.get(downloadId)?.title ?: task.title)
+            }
+            Result.failure()
+        } finally {
+            // A paused or interrupted download continues from this file. Anything that ended does not need it.
+            val state = withContext(NonCancellable) { repository.get(downloadId)?.state }
+            if (state == null || state.isTerminal) outputDirectory.deleteRecursively()
+            activeDownloadId = null
+        }
+    }
+
+    // Keep both foreground startup and progress inside the worker's failure handler.
+    // This scope drains the last update before publication and propagates child failures.
+    private suspend fun transfer(task: DownloadTask, outputDirectory: File): DownloadedMedia = coroutineScope {
+        val downloadId = task.id
+        // Existing queue rows may predate the account URL filter.
+        if (!DownloadSource.isSafe(task.sourceUrl)) throw InvalidDownloadSource()
+        requireDownloadForeground { setForeground(createForegroundInfo(task.title, 0, null)) }
         val progressUpdates = Channel<ProgressUpdate>(Channel.CONFLATED)
         val lastProgress = AtomicInteger(-1)
-        val progressJob = launch {
+        launch {
             for (update in progressUpdates) {
                 repository.updateProgress(downloadId, update.progress, update.etaSeconds)
                 setProgress(
@@ -76,13 +123,10 @@ class DownloadWorker(
                         EtaSecondsKey to (update.etaSeconds ?: -1L),
                     ),
                 )
-                setForeground(
-                    createForegroundInfo(
-                        title = repository.get(downloadId)?.title ?: task.title,
-                        progress = update.progress,
-                        etaSeconds = update.etaSeconds,
-                    ),
-                )
+                val title = repository.get(downloadId)?.title ?: task.title
+                requireDownloadForeground {
+                    setForeground(createForegroundInfo(title, update.progress, update.etaSeconds))
+                }
             }
         }
 
@@ -92,10 +136,9 @@ class DownloadWorker(
                     progressUpdates.trySend(ProgressUpdate(progress, etaSeconds))
                 }
             }
-            val downloaded = if (task.formatPreset == DownloadFormatPreset.ImageOriginal) {
+            if (task.formatPreset == DownloadFormatPreset.ImageOriginal) {
                 imageEngine.download(
                     sourceUrl = task.sourceUrl,
-                    refererUrl = task.refererUrl,
                     outputDirectory = outputDirectory,
                     onMetadata = { title -> repository.updateTitle(downloadId, title) },
                     onProgress = onProgress,
@@ -110,49 +153,8 @@ class DownloadWorker(
                     onProgress = onProgress,
                 )
             }
-            progressUpdates.close()
-            progressJob.join()
-
-            val published = withContext(Dispatchers.IO) {
-                publisher.publish(downloaded.file, task.fileName)
-            }
-            val completed = repository.complete(
-                id = downloadId,
-                outputUri = published.uri.toString(),
-                outputMimeType = published.mimeType,
-                fileName = published.fileName,
-            )
-            if (completed) {
-                val title = repository.get(downloadId)?.title ?: task.title
-                FinishedNotifier.saved(applicationContext, downloadId, title)
-            } else {
-                publisher.delete(published.uri)
-            }
-            Result.success()
-        } catch (cancelled: CancellationException) {
-            engine.cancel(downloadId)
-            throw cancelled
-        } catch (cancelled: YoutubeDL.CanceledException) {
-            val state = repository.get(downloadId)?.state
-            if (state != DownloadState.Paused && state != DownloadState.Cancelled) {
-                repository.fail(downloadId, "The download was interrupted.")
-            }
-            Result.success()
-        } catch (error: Throwable) {
-            val state = repository.get(downloadId)?.state
-            if (state == DownloadState.Running || state == DownloadState.Queued) {
-                if (repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))) {
-                    FinishedNotifier.failed(applicationContext, downloadId, repository.get(downloadId)?.title ?: task.title)
-                }
-            }
-            Result.failure()
         } finally {
             progressUpdates.close()
-            progressJob.cancel()
-            // A paused or interrupted download continues from this file. Anything that ended does not need it.
-            val state = withContext(NonCancellable) { repository.get(downloadId)?.state }
-            if (state == null || state.isTerminal) outputDirectory.deleteRecursively()
-            activeDownloadId = null
         }
     }
 
@@ -244,7 +246,47 @@ internal fun partialDownload(context: Context, id: String): File = File(context.
 private fun Int.absoluteValueMod(divisor: Int): Int =
     if (this == Int.MIN_VALUE) 0 else kotlin.math.abs(this) % divisor
 
+// A blocking MediaStore write may finish after WorkManager cancellation. Resolve ownership
+// before returning from IO, where cancellation could otherwise drop the newly created URI.
+internal suspend fun <T> publishAndRecord(
+    publish: () -> T,
+    record: suspend (T) -> Boolean,
+    discard: (T) -> Unit,
+): Boolean = withContext(Dispatchers.IO) {
+    val worker = currentCoroutineContext().job
+    withContext(NonCancellable) {
+        val newFile = publish()
+        var recorded = false
+        try {
+            recorded = worker.isActive && record(newFile)
+            recorded
+        } finally {
+            if (!recorded) discard(newFile)
+        }
+    }
+}
+
+private class InvalidDownloadSource : Exception()
+private class DownloadForegroundException : Exception()
+
+internal suspend fun requireDownloadForeground(start: suspend () -> Unit) {
+    try {
+        start()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Do not pass system exception text or notification details to the UI.
+        throw DownloadForegroundException()
+    }
+}
+
 internal fun downloadErrorMessage(error: Throwable, preset: DownloadFormatPreset): String {
+    if (error is InvalidDownloadSource) {
+        return "This link cannot be downloaded. Add a direct HTTPS media link without account information."
+    }
+    if (error is DownloadForegroundException) {
+        return "Android couldn’t run this download. Keep MyTube open and tap Retry."
+    }
     if (error is VideoHeightException) {
         return if (error.height != null && error.height > error.limit) {
             "This video is ${error.height}p, above your ${error.limit}p limit. Add it again with a higher limit or Best video."

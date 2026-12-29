@@ -3,6 +3,7 @@ package com.mytube.android.ui.downloads
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.mytube.android.data.download.DownloadAlreadyQueuedException
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadState
@@ -130,31 +131,41 @@ class DownloadsViewModel(
     fun enqueue(
         sourceUrl: String = uiState.value.sourceUrl,
         formatPreset: DownloadFormatPreset = uiState.value.formatPreset,
+        sharedRequestId: Long? = uiState.value.sharedRequestId,
     ) {
+        // A permission result is consent for the original form only. A repeated Share
+        // may carry the same URL with a different request ID while the prompt is open.
+        val current = inputState.value
+        if (current.isSubmitting || current.sourceUrl != sourceUrl || current.sharedRequestId != sharedRequestId ||
+            (current.selectedFormat != null && current.selectedFormat != formatPreset) || !formatPreset.userSelectable
+        ) return
         val normalized = DownloadSource.normalize(sourceUrl)
         if (normalized == null) {
             messageChannel.trySend("Enter a valid HTTPS media page.")
             return
         }
-        if (inputState.value.isSubmitting || inputState.value.sourceUrl != sourceUrl ||
-            uiState.value.duplicate
-        ) return
-        val submission = inputState.value.copy(isSubmitting = true)
-        inputState.value = submission
+        val visible = uiState.value
+        if (visible.duplicate && visible.sourceUrl == sourceUrl && visible.formatPreset == formatPreset) return
+        val submission = current.copy(isSubmitting = true)
+        if (!inputState.compareAndSet(current, submission)) return
         viewModelScope.launch {
-            runCatching {
+            try {
                 coordinator.enqueue(
                     sourceUrl = normalized,
                     formatPreset = formatPreset,
                     refererUrl = null,
                 )
-            }.onSuccess {
                 // An edit or a second share (even of the same URL) belongs to the next request.
                 inputState.compareAndSet(submission, DownloadInputState())
-            }.onFailure {
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: DownloadAlreadyQueuedException) {
+                messageChannel.send(alreadyQueued)
+            } catch (_: Exception) {
                 messageChannel.send("The download could not be queued.")
+            } finally {
+                inputState.update { it.copy(isSubmitting = false) }
             }
-            inputState.update { it.copy(isSubmitting = false) }
         }
     }
 
@@ -171,20 +182,20 @@ class DownloadsViewModel(
             onResult("This link or format is unavailable.")
             return
         }
-        submit(url, format, null, fileName, onResult) { task ->
-            "This format is already in Downloads.".takeIf { !task.state.isTerminal && task.formatPreset == format }
+        submit(url, format, fileName, onResult) { task ->
+            alreadyQueued.takeIf { !task.state.isTerminal && task.formatPreset == format }
         }
     }
 
     /** An image has one format, so there is nothing to review before saving it. */
-    fun enqueueImage(source: String, pageUrl: String, onResult: (String?) -> Unit) {
-        val url = DownloadSource.normalize(source)
+    fun enqueueImage(source: String, onResult: (String?) -> Unit) {
+        val url = source.takeIf(DownloadSource::isSafe)
         if (url == null) {
             onResult("This image can't be saved.")
             return
         }
         // Small images finish within a second, so also catch a repeated tap after completion.
-        submit(url, DownloadFormatPreset.ImageOriginal, pageUrl, null, onResult) { task ->
+        submit(url, DownloadFormatPreset.ImageOriginal, null, onResult) { task ->
             "This image is already in Downloads.".takeIf {
                 task.state != DownloadState.Failed && task.state != DownloadState.Cancelled
             }
@@ -194,7 +205,6 @@ class DownloadsViewModel(
     private fun submit(
         url: String,
         format: DownloadFormatPreset,
-        refererUrl: String?,
         fileName: String?,
         onResult: (String?) -> Unit,
         conflict: (DownloadTask) -> String?,
@@ -208,10 +218,12 @@ class DownloadsViewModel(
             val error = try {
                 val duplicate = repository.observeDownloads().first()
                     .firstNotNullOfOrNull { task -> if (task.sourceUrl == url) conflict(task) else null }
-                if (duplicate == null) coordinator.enqueue(url, format, refererUrl, fileName)
+                if (duplicate == null) coordinator.enqueue(url, format, refererUrl = null, fileName = fileName)
                 duplicate
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: DownloadAlreadyQueuedException) {
+                alreadyQueued
             } catch (_: Exception) {
                 "Couldn't add this download. Try again."
             } finally {
@@ -242,8 +254,21 @@ class DownloadsViewModel(
 
     private fun perform(action: suspend () -> String?) {
         viewModelScope.launch {
-            action()?.let { messageChannel.send(it) }
+            val message = try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: DownloadAlreadyQueuedException) {
+                alreadyQueued
+            } catch (_: Exception) {
+                "Couldn’t update this download. Try again."
+            }
+            message?.let { messageChannel.send(it) }
         }
+    }
+
+    private companion object {
+        const val alreadyQueued = "This format is already in Downloads."
     }
 
     class Factory(

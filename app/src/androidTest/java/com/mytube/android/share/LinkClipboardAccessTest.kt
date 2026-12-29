@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.os.PersistableBundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -26,21 +27,22 @@ class LinkClipboardAccessTest {
     @Test
     fun unfocusedOrSensitiveSkipsContent() {
         focused = false
-        assertNull(clipboard.hint())
+        assertNull(runBlocking { clipboard.hint() })
         assertEquals(PasteResult.Unavailable, clipboard.paste(null))
         assertEquals(0, descriptions)
         focused = true
         clip.description.extras = PersistableBundle().apply {
             putBoolean("android.content.extra.IS_SENSITIVE", true)
         }
-        assertNull(clipboard.hint())
+        assertNull(runBlocking { clipboard.hint() })
+        assertEquals(if (android.os.Build.VERSION.SDK_INT >= 31) 1 else 0, descriptions)
         assertEquals(PasteResult.Sensitive, clipboard.paste(null))
         assertEquals(0, reads)
     }
 
     @Test
     fun onlyAnExplicitPasteCanReadAnUnclassifiedClip() {
-        assertNull(clipboard.hint())
+        assertNull(runBlocking { clipboard.hint() })
         assertEquals(0, reads)
         assertEquals(sample, (clipboard.paste(null) as PasteResult.Link).url)
         assertEquals(1, reads)
@@ -49,7 +51,7 @@ class LinkClipboardAccessTest {
     @Test
     fun deniedEmptyOrChangedClipboardDoesNotSupplyALink() {
         val denied = LinkClipboard({ throw SecurityException() }, { error("unexpected") }, { true })
-        assertNull(denied.hint())
+        assertNull(runBlocking { denied.hint() })
         assertEquals(PasteResult.Unavailable, denied.paste(null))
         assertEquals(PasteResult.Unavailable, LinkClipboard(null) { true }.paste(null))
         assertEquals(PasteResult.Changed, clipboard.paste(LinkHint(System.currentTimeMillis())))

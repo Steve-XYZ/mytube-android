@@ -1,9 +1,6 @@
 package com.mytube.android
 
-import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -33,6 +30,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +86,8 @@ import com.mytube.android.ui.browser.BrowserRoute
 import com.mytube.android.ui.browser.BrowserSession
 import com.mytube.android.ui.browser.BrowserViewModel
 import com.mytube.android.ui.browser.FullscreenVideo
+import com.mytube.android.ui.components.MediaAction
+import com.mytube.android.ui.components.prepareMediaAction
 import com.mytube.android.ui.downloads.CopiedLinkCard
 import com.mytube.android.ui.downloads.DownloadsRoute
 import com.mytube.android.ui.downloads.DownloadsViewModel
@@ -97,6 +97,7 @@ import com.mytube.android.ui.library.LibraryViewModel
 import com.mytube.android.ui.settings.SettingsScreen
 import com.mytube.android.ui.theme.Motion
 import com.mytube.android.ui.theme.ThemeMode
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.filter
@@ -155,18 +156,14 @@ fun MyTubeApp(
     // Respect opt-out immediately, even if the window resumes before DataStore finishes writing.
     var suggestionsBlocked by rememberSaveable { mutableStateOf(false) }
     val suggestionsEnabled by rememberUpdatedState(appUiState.suggestCopiedLinks && !suggestionsBlocked)
-    val checkClipboard = review == null && focused && suggestionsEnabled && sharedDownloadRequest == null
+    val checkClipboard = review == null && fullscreenVideo == null && focused &&
+        suggestionsEnabled && sharedDownloadRequest == null && currentDestination != SettingsDestination
     // A paused composition may miss an entire stop/start pair. Observe resume directly.
     LifecycleResumeEffect(checkClipboard) {
         val lookup = coroutineScope.launch {
             if (!checkClipboard || suggestionsBlocked) return@launch
-            // Android may finish classifying the link just after the window gains focus.
-            for (wait in listOf(0L, 250L, 750L)) {
-                delay(wait)
-                val recent = clipboard.hint() ?: continue
-                if (recent.copiedAt > handledThrough) hint = recent
-                break
-            }
+            val recent = clipboard.hint() ?: return@launch
+            if (recent.copiedAt > handledThrough && !suggestionsBlocked) hint = recent
         }
         onPauseOrDispose {
             lookup.cancel()
@@ -179,9 +176,7 @@ fun MyTubeApp(
         hint = null
     }
     // Keep the ordinary navigation path independent of form and queue updates.
-    val pending = hint?.takeIf {
-        checkClipboard && it.copiedAt > handledThrough && fullscreenVideo == null
-    }
+    val pending = hint?.takeIf { checkClipboard && it.copiedAt > handledThrough }
     val suggestion by rememberUpdatedState(
         if (pending != null) {
             val canPaste by downloadsViewModel.canPaste.collectAsStateWithLifecycle(
@@ -219,6 +214,14 @@ fun MyTubeApp(
     }
     val notifyUndo: (String, () -> Unit) -> Unit = { message, undo -> notifyUser(message, undoLabel, undo) }
 
+    // Undo can outlive the Downloads route, so its permission launcher lives with the snackbar.
+    val resumeDownload: (String) -> Unit = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+        downloadPermissionGate<String>(onDenied = { notifyUser(storageDenied) }) { id, _ ->
+            downloadsViewModel.resume(id)
+        }
+    } else {
+        downloadsViewModel::resume
+    }
     val downloadCopied = downloadPermissionGate<Pair<String, DownloadFormatPreset>>(
         onDenied = { notifyUser(storageDenied) },
     ) { (url, format), muted ->
@@ -227,10 +230,10 @@ fun MyTubeApp(
         }
     }
     // The gallery stays open and reports there, so several images can be saved in a row.
-    val saveImage = downloadPermissionGate<Triple<String, String, Long>>(
-        onDenied = { (_, _, gallery) -> browserViewModel.onImageQueued(gallery, storageDenied) },
-    ) { (image, pageUrl, gallery), _ ->
-        downloadsViewModel.enqueueImage(image, pageUrl) { error ->
+    val saveImage = downloadPermissionGate<Pair<String, Long>>(
+        onDenied = { (_, gallery) -> browserViewModel.onImageQueued(gallery, storageDenied) },
+    ) { (image, gallery), _ ->
+        downloadsViewModel.enqueueImage(image) { error ->
             if (error == null) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
             browserViewModel.onImageQueued(gallery, error)
         }
@@ -270,35 +273,34 @@ fun MyTubeApp(
         snackbarHostState.currentSnackbarData?.dismiss()
         navigate(DownloadsDestination)
     }
-    val paste: () -> Unit = { useClipboard(suggestion) }
+    // Explicit Paste reviews the current link. Only the suggestion is bound to an earlier copy.
+    val paste: () -> Unit = { useClipboard(null) }
     // Navigation 3 may retain a destination entry while the settings or hint changes.
     val currentSettings by rememberUpdatedState(appUiState)
+    // A retained WebView may finish navigation while Settings is on screen.
+    SideEffect { browserSession.blockThirdPartyCookies = appUiState.blockThirdPartyCookies }
     val latestDestination by rememberUpdatedState(currentDestination)
-    val openDownload: (DownloadTask) -> Unit = { task ->
-        val uri = task.outputUri?.let(Uri::parse)
-        if (uri != null) {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, task.outputMimeType)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    var pendingMedia by remember { mutableStateOf<Job?>(null) }
+    LifecycleResumeEffect(currentDestination) {
+        onPauseOrDispose { pendingMedia?.cancel() }
+    }
+    fun launchMedia(task: DownloadTask, action: MediaAction) {
+        pendingMedia?.cancel()
+        pendingMedia = coroutineScope.launch {
+            val intent = context.contentResolver.prepareMediaAction(task, action)
+            if (lifecycleOwner.lifecycle.currentState != Lifecycle.State.RESUMED) return@launch
+            if (intent == null) {
+                notifyUser(resources.getString(R.string.media_unavailable))
+            } else {
+                runCatching { context.startActivity(intent) }.onFailure {
+                    val problem = if (action == MediaAction.Share) R.string.notice_share_failed else R.string.notice_file_missing
+                    notifyUser(resources.getString(problem))
+                }
             }
-            runCatching { context.startActivity(intent) }
-                .onFailure { notifyUser(resources.getString(R.string.notice_file_missing)) }
         }
     }
-    val shareDownload: (DownloadTask) -> Unit = { task ->
-        val uri = task.outputUri?.let(Uri::parse)
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = task.outputMimeType ?: "*/*"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            // The chooser passes the read grant on only through the clip.
-            if (uri != null) clipData = ClipData.newRawUri(null, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        runCatching {
-            requireNotNull(uri)
-            context.startActivity(Intent.createChooser(send, null))
-        }.onFailure { notifyUser(resources.getString(R.string.notice_share_failed)) }
-    }
+    val openDownload: (DownloadTask) -> Unit = { launchMedia(it, MediaAction.Open) }
+    val shareDownload: (DownloadTask) -> Unit = { launchMedia(it, MediaAction.Share) }
     val openInBrowser: (String) -> Unit = { url ->
         if (browserViewModel.requestNavigation(url)) navigate(BrowserDestination)
     }
@@ -352,10 +354,12 @@ fun MyTubeApp(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    LaunchedEffect(currentDestination) {
+    LaunchedEffect(currentDestination, fullscreenVideo) {
         if (currentDestination != DownloadsDestination) pasteError = null
         if (currentDestination != BrowserDestination) {
             review = null
+            // A notification or Share can navigate away even when the browser covers the tabs.
+            browserSession.exitFullscreen()
             browserSession.pauseAll()
         }
     }
@@ -369,7 +373,7 @@ fun MyTubeApp(
             navigate(DownloadsDestination)
             snackbarHostState.currentSnackbarData?.dismiss()
         } else {
-            snackbarHostState.showSnackbar("The shared text does not contain a valid media URL.")
+            notifyUser(resources.getString(R.string.share_invalid_link))
         }
         onSharedDownloadConsumed(request.id)
     }
@@ -384,7 +388,7 @@ fun MyTubeApp(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     SnackbarHost(snackbarHostState)
                     AnimatedVisibility(
-                        visible = suggestion != null && currentDestination != SettingsDestination && !typing,
+                        visible = suggestion != null && !typing,
                         enter = slideInVertically(
                             spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
                         ) { it } + fadeIn(tween(Motion.Standard)),
@@ -445,11 +449,8 @@ fun MyTubeApp(
                                         handledThrough = System.currentTimeMillis()
                                         hint = null
                                     },
-                                    blockThirdPartyCookies =
-                                        appUiState.blockThirdPartyCookies,
-                                    saveBrowsingHistory =
-                                        appUiState.saveBrowsingHistory,
-                                    imageGalleryEnabled = appUiState.detectPageImages,
+                                    saveBrowsingHistory = { currentSettings.saveBrowsingHistory },
+                                    imageGalleryEnabled = currentSettings.detectPageImages,
                                     onMessage = { notifyUser(it) },
                                     onReviewMedia = { tab ->
                                         if (tab.detectedMedia != null && browserSession.reviewPage(tab) != null) {
@@ -462,9 +463,9 @@ fun MyTubeApp(
                                         downloadsViewModel.updateSourceUrl(url)
                                         navigate(DownloadsDestination)
                                     },
-                                    onImageDownloadRequested = { image, pageUrl ->
+                                    onImageDownloadRequested = { image ->
                                         val gallery = browserViewModel.uiState.value.imageGallery.session
-                                        saveImage(Triple(image.url, pageUrl, gallery))
+                                        saveImage(image.url to gallery)
                                     },
                                     onViewDownloads = { navigate(DownloadsDestination) },
                                 )
@@ -481,6 +482,7 @@ fun MyTubeApp(
                                     onShare = shareDownload,
                                     onOpenSource = openInBrowser,
                                     onUndo = notifyUndo,
+                                    resume = resumeDownload,
                                     reselected = reselections.getValue(DownloadsDestination),
                                     onMessage = { notifyUser(it) },
                                 )
@@ -545,7 +547,7 @@ fun MyTubeApp(
                 }
             }
         }
-        fullscreenVideo?.let { videoView ->
+        fullscreenVideo?.takeIf { currentDestination == BrowserDestination }?.let { videoView ->
             FullscreenVideo(
                 videoView = videoView,
                 onExit = browserSession::exitFullscreen,

@@ -4,6 +4,7 @@ import android.os.Build
 import android.os.Environment
 import android.text.format.Formatter
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -70,6 +71,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.ui.browser.AccountLinks
 import com.mytube.android.ui.theme.ThemeMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -193,6 +195,12 @@ fun SettingsScreen(
                 }
             }
             SettingsCard(
+                title = stringResource(R.string.account_settings),
+                icon = { Icon(Icons.Filled.AccountCircle, null, Modifier.size(20.dp), tint = colors.onSurfaceVariant) },
+            ) {
+                AccountLinks()
+            }
+            SettingsCard(
                 title = stringResource(R.string.settings_privacy),
                 icon = {
                     Icon(
@@ -210,7 +218,7 @@ fun SettingsScreen(
                     )
                     SettingSwitch(
                         title = stringResource(R.string.settings_block_third_party_cookies),
-                        summary = stringResource(R.string.settings_block_third_party_cookies_summary),
+                        summary = stringResource(R.string.account_cookie_hint),
                         checked = blockThirdPartyCookies,
                         onCheckedChange = onBlockThirdPartyCookiesChanged,
                     )

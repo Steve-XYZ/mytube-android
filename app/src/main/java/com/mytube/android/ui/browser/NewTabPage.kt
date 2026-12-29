@@ -227,7 +227,8 @@ private val brandGradient = Brush.linearGradient(listOf(Color(0xFFFA514F), Color
 private fun BrandWordmark() {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val density = LocalDensity.current
-        val size = with(density) { minOf(40.sp.toPx(), (maxWidth - 56.dp).toPx() / 3.8f).toSp() }
+        val size = with(density) { minOf(40.sp.toPx(), (maxWidth - 152.dp).coerceAtLeast(56.dp).toPx() / 3.8f).toSp() }
+        AccountShortcut(Modifier.align(Alignment.CenterEnd))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
                 painterResource(R.drawable.brand_play), null,

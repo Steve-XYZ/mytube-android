@@ -1,5 +1,6 @@
 package com.mytube.android.ui.browser
 
+import com.mytube.android.download.DownloadSource
 import org.json.JSONArray
 import org.json.JSONTokener
 
@@ -22,7 +23,7 @@ object PageImageParser {
                 val width = item.optInt("width").coerceAtLeast(0)
                 val height = item.optInt("height").coerceAtLeast(0)
                 val meaningfulSize = width == 0 || height == 0 || width >= 50 && height >= 50
-                if (!BrowserAddress.isSafeWebUrl(url) || !meaningfulSize || !seen.add(url)) continue
+                if (!DownloadSource.isSafe(url) || !meaningfulSize || !seen.add(url)) continue
                 add(
                     DetectedPageImage(
                         url = url,

@@ -50,6 +50,7 @@ data class BrowserSessionCallbacks(
         resourceUrl: String,
     ) -> Unit = { _, _, _ -> },
     val onRendererGone: (tabId: Long, crashed: Boolean) -> Unit = { _, _ -> },
+    val onSignInRequested: (tabId: Long, origin: String) -> Unit = { _, _ -> },
 )
 
 private class FullscreenRequest(
@@ -88,6 +89,10 @@ class BrowserSession(
     fun loadUrl(tabId: Long, url: String): Boolean {
         if (!BrowserAddress.isSafeWebUrl(url)) {
             callbacks.onPageError(tabId, "Only secure HTTPS pages can be opened.")
+            return false
+        }
+        signInOrigin(url)?.let {
+            callbacks.onSignInRequested(tabId, it)
             return false
         }
         webViewFor(tabId).loadUrl(url)
@@ -204,13 +209,24 @@ class BrowserSession(
         applyCookiePolicy(this)
 
         webViewClient = object : WebViewClient() {
+            private fun offerBrowser(view: WebView, url: String, started: Boolean = false): Boolean {
+                val origin = signInOrigin(url, currentPageUrls[tabId]) ?: return false
+                if (webViews[tabId] === view) {
+                    if (started) view.stopLoading()
+                    if (view.isShown && view.hasWindowFocus()) callbacks.onSignInRequested(tabId, origin)
+                }
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest,
             ): Boolean {
                 val requestedUri = request.url
                 val requestedUrl = requestedUri.toString()
-                if (BrowserAddress.isSafeWebUrl(requestedUrl)) return false
+                if (BrowserAddress.isSafeWebUrl(requestedUrl)) {
+                    return request.isForMainFrame && offerBrowser(view, requestedUrl)
+                }
 
                 if (requestedUri.scheme.equals("http", ignoreCase = true) &&
                     !requestedUri.host.isNullOrBlank()
@@ -219,7 +235,9 @@ class BrowserSession(
                         .scheme("https")
                         .build()
                         .toString()
-                    view.loadUrl(upgradedUrl)
+                    if (request.isForMainFrame && !offerBrowser(view, upgradedUrl)) {
+                        loadUrl(tabId, upgradedUrl)
+                    }
                     return true
                 }
 
@@ -229,6 +247,7 @@ class BrowserSession(
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (webViews[tabId] !== view || (view.url != null && view.url != url)) return
+                if (offerBrowser(view, url, started = true)) return
                 currentPageUrls[tabId] = url
                 callbacks.onPageStarted(tabId, url)
             }
@@ -252,6 +271,7 @@ class BrowserSession(
                 isReload: Boolean,
             ) {
                 if (webViews[tabId] !== view || (view.url != null && view.url != url)) return
+                if (offerBrowser(view, url, started = true)) return
                 currentPageUrls[tabId] = url
                 publishState(tabId, view, view.progress)
             }
@@ -261,9 +281,15 @@ class BrowserSession(
                 request: WebResourceRequest,
             ): WebResourceResponse? {
                 val resourceUrl = request.url.toString()
+                // POSTs can skip shouldOverrideUrlLoading. Return no document and let
+                // the UI-thread navigation callback offer the clean browser entry point.
+                if (request.isForMainFrame && signInOrigin(resourceUrl) != null) {
+                    return WebResourceResponse("text/plain", "UTF-8", 204, "No Content", emptyMap(), null)
+                }
                 if (!request.isForMainFrame &&
                     request.method.equals("GET", ignoreCase = true) &&
-                    MediaUrlClassifier.isDirectMediaResourceUrl(resourceUrl)
+                    MediaUrlClassifier.isDirectMediaResourceUrl(resourceUrl) &&
+                    signInOrigin(resourceUrl) == null
                 ) {
                     currentPageUrls[tabId]?.let { pageUrl ->
                         callbacks.onMediaResourceDetected(
@@ -361,7 +387,7 @@ class BrowserSession(
         }
 
         setDownloadListener { url, _, _, _, _ ->
-            if (BrowserAddress.isSafeWebUrl(url)) {
+            if (BrowserAddress.isSafeWebUrl(url) && signInOrigin(url) == null) {
                 callbacks.onDownloadRequested(url)
             }
         }
@@ -369,9 +395,11 @@ class BrowserSession(
 
     private fun publishState(tabId: Long, webView: WebView, progress: Int) {
         if (webViews[tabId] !== webView) return
+        val url = webView.url
+        if (url != null && url != currentPageUrls[tabId] && signInOrigin(url) != null) return
         callbacks.onPageStateChanged(
             tabId,
-            webView.url,
+            url,
             webView.title,
             progress,
             webView.canGoBack(),
