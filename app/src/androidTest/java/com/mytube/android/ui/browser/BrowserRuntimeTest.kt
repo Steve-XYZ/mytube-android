@@ -844,7 +844,7 @@ class BrowserRuntimeTest {
             navigate("Downloads")
             awaitText("Completed (1)")
             // Quick add stays on one line while the queue has items. Opening it shows the default format.
-            rule.onNodeWithContentDescription("Media page URL").performClick()
+            rule.onNodeWithContentDescription("Page or file URL").performClick()
             awaitText("Video · up to 1080p FHD")
             waitFor("quick add keyboard") { ime() }
             back()

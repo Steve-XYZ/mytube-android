@@ -71,6 +71,7 @@ data class ImageGalleryUiState(
     val errorMessage: String? = null,
     val added: Int = 0,
     val saveError: String? = null,
+    val queuedImages: Set<String> = emptySet(),
 )
 
 class BrowserViewModel(
@@ -429,8 +430,18 @@ class BrowserViewModel(
         }
     }
 
+    // A permission prompt can outlive its tab, document or selected gallery.
+    fun canQueueImage(session: Long, imageUrl: String): Boolean {
+        val state = mutableUiState.value
+        val gallery = state.imageGallery
+        return !state.showHome && gallery.isVisible && !gallery.isScanning &&
+            gallery.session == session && gallery.tabId == state.activeTabId && gallery.pageUrl == state.activeTab.url &&
+            state.activeTab.errorMessage == null && imageUrl !in gallery.queuedImages &&
+            gallery.images.any { it.url == imageUrl }
+    }
+
     /** Reports the result of saving one image, if the gallery it was picked from is still open. */
-    fun onImageQueued(session: Long, error: String?) {
+    fun onImageQueued(session: Long, error: String?, imageUrl: String? = null) {
         mutableUiState.update { state ->
             val gallery = state.imageGallery
             if (!gallery.isVisible || gallery.session != session) return@update state
@@ -438,6 +449,9 @@ class BrowserViewModel(
                 imageGallery = gallery.copy(
                     added = if (error == null) gallery.added + 1 else gallery.added,
                     saveError = error,
+                    queuedImages = if (error == null && imageUrl != null) {
+                        gallery.queuedImages + imageUrl
+                    } else gallery.queuedImages,
                 ),
             )
         }

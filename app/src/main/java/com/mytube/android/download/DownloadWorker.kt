@@ -29,6 +29,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,8 +70,9 @@ class DownloadWorker(
         val outputDirectory = partialDownload(applicationContext, downloadId)
         try {
             val downloaded = transfer(task, outputDirectory)
+            val transfer = currentCoroutineContext().job
             val completed = publishAndRecord(
-                publish = { publisher.publish(downloaded.file, task.fileName) },
+                publish = { publisher.publish(downloaded.file, task.fileName) { transfer.ensureActive() } },
                 record = { published ->
                     repository.complete(
                         id = downloadId,
@@ -98,9 +100,13 @@ class DownloadWorker(
             }
             Result.failure()
         } finally {
-            // A paused or interrupted download continues from this file. Anything that ended does not need it.
-            val state = withContext(NonCancellable) { repository.get(downloadId)?.state }
-            if (state == null || state.isTerminal) outputDirectory.deleteRecursively()
+            // Only resumable media can use partial data. A direct file always restarts,
+            // including when paused after verification but before publication.
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (task.isOriginalFile() || repository.get(downloadId)?.state?.isTerminal != false) {
+                    outputDirectory.deleteRecursively()
+                }
+            }
             activeDownloadId = null
         }
     }
@@ -136,7 +142,14 @@ class DownloadWorker(
                     progressUpdates.trySend(ProgressUpdate(progress, etaSeconds))
                 }
             }
-            if (task.formatPreset == DownloadFormatPreset.ImageOriginal) {
+            if (task.formatPreset == DownloadFormatPreset.AudioMp3 && task.isOriginalFile()) {
+                imageEngine.downloadMp3(
+                    sourceUrl = task.sourceUrl,
+                    outputDirectory = outputDirectory,
+                    onMetadata = { title -> repository.updateTitle(downloadId, title) },
+                    onProgress = onProgress,
+                )
+            } else if (task.formatPreset == DownloadFormatPreset.ImageOriginal) {
                 imageEngine.download(
                     sourceUrl = task.sourceUrl,
                     outputDirectory = outputDirectory,
@@ -177,6 +190,7 @@ class DownloadWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val contentText = when {
+            progress >= 100 -> applicationContext.getString(R.string.direct_saving)
             progress <= 0 -> "Preparing download"
             etaSeconds != null -> applicationContext.getString(
                 R.string.downloads_progress_eta, progress, DateUtils.formatElapsedTime(etaSeconds),
@@ -281,8 +295,12 @@ internal suspend fun requireDownloadForeground(start: suspend () -> Unit) {
 }
 
 internal fun downloadErrorMessage(error: Throwable, preset: DownloadFormatPreset): String {
+    if (error is DirectFileException) return error.reason
     if (error is InvalidDownloadSource) {
         return "This link cannot be downloaded. Add a direct HTTPS media link without account information."
+    }
+    if (error is SecurityException || error.message?.contains("destination file") == true) {
+        return "Android couldn’t save this file. Check storage access and free space, then retry."
     }
     if (error is DownloadForegroundException) {
         return "Android couldn’t run this download. Keep MyTube open and tap Retry."
@@ -310,7 +328,9 @@ internal fun downloadErrorMessage(error: Throwable, preset: DownloadFormatPreset
             "The site denied access. Open the page and check whether the link still works."
         "private video" in message || "sign in" in message || "age-restricted" in message ->
             "This media is restricted. Try a publicly accessible link."
-        "network" in message || "connection" in message || "resolve" in message ||
+        error is java.net.SocketTimeoutException || error is java.net.ConnectException ||
+            error is java.net.NoRouteToHostException ||
+            "network" in message || "connection" in message || "resolve" in message ||
             "timed out" in message || error is java.net.UnknownHostException ->
             "Check your internet connection and retry."
         "unsupported url" in message -> "This link isn't supported. Try the original media page."

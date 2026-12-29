@@ -205,10 +205,16 @@ class BrowserViewModelTest {
         viewModel.startImageScan()
         val second = viewModel.uiState.value.imageGallery.session
 
-        viewModel.onImageQueued(first, null)
+        val url = "https://cdn.example.invalid/picture.png"
+        viewModel.onImageQueued(first, null, url)
         assertEquals(0, viewModel.uiState.value.imageGallery.added)
-        viewModel.onImageQueued(second, null)
+        viewModel.onImageQueued(second, "Unavailable", url)
+        assertTrue(viewModel.uiState.value.imageGallery.queuedImages.isEmpty())
+        viewModel.onImageQueued(second, null, url)
         assertEquals(1, viewModel.uiState.value.imageGallery.added)
+        assertEquals(setOf(url), viewModel.uiState.value.imageGallery.queuedImages)
+        viewModel.dismissImageGallery()
+        assertTrue(viewModel.uiState.value.imageGallery.queuedImages.isEmpty())
     }
 
     @Test
@@ -331,5 +337,25 @@ class BrowserViewModelTest {
             viewModel.uiState.collect()
         }
         return viewModel
+    }
+
+    @Test fun `gallery permission cannot authorize another selection page or session`() = runTest {
+        val vm = createViewModel()
+        val page = "https://fixture.invalid/mine"
+        val picture = DetectedPageImage("$page/tile.png", "Sample", 100, 80)
+        vm.onPageStarted(1, page)
+        vm.startImageScan()
+        val session = vm.uiState.value.imageGallery.session
+        vm.completeImageScan(1, page, Result.success(listOf(picture)))
+        assertTrue(vm.canQueueImage(session, picture.url))
+        assertTrue(!vm.canQueueImage(session, "$page/other.png"))
+        vm.dismissImageGallery()
+        assertTrue(!vm.canQueueImage(session, picture.url))
+        vm.startImageScan()
+        vm.completeImageScan(1, page, Result.success(listOf(picture)))
+        assertTrue(!vm.canQueueImage(session, picture.url))
+        val current = vm.uiState.value.imageGallery.session
+        vm.onPageStarted(1, "$page/next")
+        assertTrue(!vm.canQueueImage(current, picture.url))
     }
 }

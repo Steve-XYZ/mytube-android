@@ -1,11 +1,18 @@
 package com.mytube.android.download
 
 import com.mytube.android.data.download.DownloadFormatPreset
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertArrayEquals
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -17,11 +24,13 @@ class ImageDownloadEngineTest {
     @get:Rule val temporary = TemporaryFolder()
     private val image = "https://example.invalid/image"
 
-    private class Response(
+    private open class Response(
         url: URL,
         private val status: Int,
         private val location: String? = null,
         private val bytes: ByteArray = byteArrayOf(),
+        private val type: String = "image/png",
+        private val length: Long = bytes.size.toLong(),
     ) : HttpURLConnection(url) {
         var closed = false
         override fun connect() = Unit
@@ -32,28 +41,29 @@ class ImageDownloadEngineTest {
             return status
         }
         override fun getHeaderField(name: String?) = location.takeIf { name == "Location" }
-        override fun getContentType() = "image/svg+xml"
-        override fun getContentLengthLong() = bytes.size.toLong()
-        override fun getInputStream() = bytes.inputStream()
+        override fun getContentType() = type
+        override fun getContentLengthLong() = length
+        override fun getInputStream(): InputStream = bytes.inputStream()
     }
 
     @Test
-    fun `anonymous image follows a permitted redirect without browser headers on either hop`() = runTest {
+    fun `unsupported SVG after a redirect is rejected without browser headers on either hop`() = runTest {
         val bytes = """<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>""".toByteArray()
         val cdn = "https://cdn.example.invalid/square.svg"
         val requests = mutableListOf<Response>()
         val engine = ImageDownloadEngine { url ->
             when (url.toString()) {
                 image -> Response(url, 302, cdn)
-                cdn -> Response(url, 200, bytes = bytes)
+                cdn -> Response(url, 200, bytes = bytes, type = "image/svg+xml")
                 else -> error("Unexpected request")
             }.also { requests.add(it) }
         }
         val progress = mutableListOf<Int>()
-        val saved = engine.download(image, temporary.newFolder(), {}, { percent, _ -> progress.add(percent) })
-        assertEquals("square.svg", saved.file.name)
-        assertArrayEquals(bytes, saved.file.readBytes())
-        assertEquals(100, progress.last())
+        val folder = temporary.newFolder()
+        val failure = runCatching { engine.download(image, folder, {}, { percent, _ -> progress.add(percent) }) }
+        assertTrue(failure.exceptionOrNull() is DirectFileException)
+        assertTrue(folder.listFiles()!!.isEmpty())
+        assertTrue(progress.isEmpty())
         assertEquals(2, requests.size)
         requests.forEach {
             assertTrue(it.requestProperties.isEmpty())
@@ -96,26 +106,77 @@ class ImageDownloadEngineTest {
     }
 
     @Test
-    fun `image filename uses safe server filename and inferred extension`() {
-        assertEquals(
-            "summer_photo.png",
-            imageFileName(
-                sourceUrl = "https://cdn.example.com/original",
-                contentType = "image/png",
-                contentDisposition = "attachment; filename=\"summer photo\"",
-            ),
-        )
+    fun `server filename and URL yield a safe stem without untrusted extension or query`() {
+        assertEquals("summer_photo", directFileStem(image, "attachment; filename=\"summer photo\"", false))
+        assertEquals("photo", directFileStem("https://example.invalid/photo.webp?size=large", null, false))
+        assertEquals("photo", directFileStem(image, "attachment; FileName=\"../../photo.exe\"", false))
+        assertEquals("audio", directFileStem(image, "filename=\"../.mp3\"", true))
+        assertEquals("café", directFileStem(image, "filename*=UTF-8''caf%C3%A9.mp3", true))
     }
 
     @Test
-    fun `image filename preserves a supported URL extension`() {
-        assertEquals(
-            "photo.webp",
-            imageFileName(
-                sourceUrl = "https://cdn.example.com/images/photo.webp?size=large",
-                contentType = "image/webp",
-                contentDisposition = null,
-            ),
-        )
+    fun `invalid responses never report completion or leave partial files`() = runTest {
+        val url = URL(image)
+        for (response in listOf(
+            Response(url, 206, bytes = byteArrayOf(1)),
+            Response(url, 200),
+            Response(url, 200, bytes = byteArrayOf(1), length = 2),
+            Response(url, 200, bytes = byteArrayOf(1, 2), length = 1),
+            Response(url, 200, length = 50L * 1024 * 1024 + 1),
+            Response(url, 200, type = "text/html", bytes = "error".toByteArray()),
+        )) {
+            val folder = temporary.newFolder()
+            val progress = mutableListOf<Int>()
+            val failure = runCatching {
+                ImageDownloadEngine { response }.download(image, folder, {}, { p, _ -> progress.add(p) })
+            }
+            assertTrue(failure.exceptionOrNull() is DirectFileException)
+            assertTrue(response.closed)
+            assertFalse(100 in progress)
+            assertTrue(folder.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test
+    fun `MP3 rejects an account or platform redirect before contacting it`() = runTest {
+        for (location in listOf("https://accounts.google.com/", "https://m.youtube.com/example.mp3")) {
+            val start = "https://example.invalid/audio.mp3"
+            val response = Response(URL(start), 307, location)
+            val result = runCatching {
+                ImageDownloadEngine { url ->
+                    assertEquals(start, url.toString())
+                    response
+                }.downloadMp3(start, temporary.newFolder(), {}, { _, _ -> })
+            }
+            assertTrue(result.exceptionOrNull() is DirectFileException)
+            assertTrue(response.closed)
+        }
+    }
+
+    @Test
+    fun `cancelling a stalled body disconnects before timeout and removes the partial`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val closed = CountDownLatch(1)
+        val folder = temporary.newFolder()
+        val response = object : Response(URL(image), 200, length = 2) {
+            override fun disconnect() {
+                super.disconnect()
+                closed.countDown()
+            }
+            override fun getInputStream() = object : InputStream() {
+                override fun read(): Int {
+                    entered.complete(Unit)
+                    check(closed.await(5, TimeUnit.SECONDS))
+                    return -1
+                }
+            }
+        }
+        val work = launch { ImageDownloadEngine { response }.download(image, folder, {}, { _, _ -> }) }
+        withTimeout(3_000) {
+            entered.await()
+            work.cancelAndJoin()
+        }
+        assertTrue(response.closed)
+        assertTrue(folder.listFiles()!!.isEmpty())
     }
 }

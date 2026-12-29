@@ -21,7 +21,10 @@ class MediaStorePublisher(
 
     fun publish(file: File): PublishedMedia = publish(file, null)
 
-    fun publish(file: File, requestedName: String?): PublishedMedia {
+    fun publish(file: File, requestedName: String?): PublishedMedia = publish(file, requestedName) {}
+
+    internal fun publish(file: File, requestedName: String?, checkActive: () -> Unit): PublishedMedia {
+        checkActive()
         val displayName = publicationName(file, requestedName)
         val mimeType = mimeTypeFor(file.extension)
         val collection = collectionFor(mimeType)
@@ -52,10 +55,19 @@ class MediaStorePublisher(
 
         try {
             checkNotNull(resolver.openOutputStream(uri, "w")).use { output ->
-                file.inputStream().use { input -> input.copyTo(output) }
+                file.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        checkActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                }
             }
+            checkActive()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                resolver.update(
+                val changed = resolver.update(
                     uri,
                     ContentValues().apply {
                         put(MediaStore.MediaColumns.IS_PENDING, 0)
@@ -63,16 +75,18 @@ class MediaStorePublisher(
                     null,
                     null,
                 )
+                check(changed == 1) { "Unable to finalize the destination file" }
             }
         } catch (error: Throwable) {
-            resolver.delete(uri, null, null)
+            runCatching { resolver.delete(uri, null, null) }
+            legacyFile?.delete()
             throw error
         }
 
         return PublishedMedia(
             uri = uri,
             mimeType = mimeType,
-            fileName = legacyFile?.name ?: if (requestedName == null) displayName else {
+            fileName = legacyFile?.name ?: run {
                 // The provider may have appended a duplicate-name suffix. A metadata
                 // lookup failure must not discard a successfully published download.
                 runCatching {

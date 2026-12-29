@@ -61,6 +61,7 @@ internal fun CompletedMediaRow(
     onOpenSource: () -> Unit,
 ) {
     val image = task.formatPreset == DownloadFormatPreset.ImageOriginal || task.outputMimeType?.startsWith("image/") == true
+    val audio = task.formatPreset.audioOnly || task.outputMimeType?.startsWith("audio/") == true
     val open = if (image) R.string.downloads_open else R.string.play_download
     val preview = mediaPreview(task)
     val colors = MaterialTheme.colorScheme
@@ -76,6 +77,16 @@ internal fun CompletedMediaRow(
         }
     }
     val extension = task.fileName?.substringAfterLast('.', "")?.takeIf { it.length in 1..5 }?.uppercase()
+    val label = when {
+        image && extension != null -> stringResource(R.string.picture_file_type, extension)
+        audio && extension != null -> stringResource(R.string.audio_file_type, extension)
+        else -> task.formatPreset.displayName
+    }
+    // Show the actual name assigned by storage when it differs, including
+    // duplicate-name suffixes. Library searches match that exact name.
+    val savedAs = task.fileName?.takeIf {
+        (image || audio) && !it.equals(task.title, true) && !it.substringBeforeLast('.').equals(task.title, true)
+    }
     val date = remember(library, task.updatedAt, LocalConfiguration.current.locales) {
         if (library) DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(task.updatedAt)).replace(' ', '\u00a0') else null
     }
@@ -92,9 +103,9 @@ internal fun CompletedMediaRow(
         // At large text sizes the badge would cover the play symbol, so the caption takes over.
         val fitsBadge = !large && width >= (16.dp + 8.dp * (tag?.length ?: 0) * LocalDensity.current.fontScale)
         val caption = listOfNotNull(
-            task.formatPreset.displayName, date, size?.replace(' ', '\u00a0')?.takeIf { library },
+            label, date, size?.replace(' ', '\u00a0')?.takeIf { library },
             // "Audio · MP3" already names its type, and so does a badge.
-            extension?.takeUnless { it in task.formatPreset.displayName || (fitsBadge && it == tag) },
+            extension?.takeUnless { it in label || (fitsBadge && it == tag) },
         ).joinToString("\u00a0· ")
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -114,7 +125,7 @@ internal fun CompletedMediaRow(
                         )
                     }
                     image -> Icon(painterResource(R.drawable.ic_images), null, tint = colors.onSurfaceVariant)
-                    task.formatPreset.audioOnly || task.outputMimeType?.startsWith("audio/") == true ->
+                    audio ->
                         Icon(painterResource(R.drawable.ic_audio), null, Modifier.size(28.dp), colors.onSurfaceVariant)
                     else -> Icon(Icons.Default.PlayArrow, null, Modifier.size(32.dp), colors.onSurfaceVariant)
                 }
@@ -134,6 +145,12 @@ internal fun CompletedMediaRow(
                     task.title, fontSize = 15.sp, lineHeight = 19.sp, letterSpacing = 0.sp,
                     maxLines = 3, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium,
                 )
+                if (savedAs != null) {
+                    Text(
+                        savedAs, maxLines = 1, overflow = TextOverflow.StartEllipsis,
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    )
+                }
                 if (!library) {
                     val dark = colors.background.luminance() < .5f
                     Text(

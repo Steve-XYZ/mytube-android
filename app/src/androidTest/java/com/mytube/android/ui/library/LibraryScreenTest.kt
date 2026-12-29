@@ -70,6 +70,35 @@ class LibraryScreenTest {
     }
 
     @Test
+    fun completedAudioAndPicturesShowTheirActualFileNamesAndOpenFromSeparateFilters() {
+        val image = DownloadTask(
+            id = "image", title = "Sunset", sourceUrl = "https://example.invalid/photo",
+            formatPreset = DownloadFormatPreset.ImageOriginal, state = DownloadState.Completed,
+            outputMimeType = "image/png", fileName = "Sunset (1).png", createdAt = 1, updatedAt = 2,
+        )
+        val audio = image.copy(
+            id = "audio", title = "Pulse", sourceUrl = "https://example.invalid/pulse.mp3",
+            formatPreset = DownloadFormatPreset.AudioMp3, outputMimeType = "audio/mpeg", fileName = "Pulse (1).mp3",
+        )
+        val model = LibraryViewModel(StubBrowserRepository(emptyList(), emptyList()), StubDownloadRepository(listOf(image, audio)))
+        val opened = mutableListOf<DownloadTask>()
+        composeRule.setContent {
+            MyTubeTheme(ThemeMode.Light) {
+                LibraryScreen(model, onOpenUrl = {}, onOpenDownload = { opened += it })
+            }
+        }
+        composeRule.onNodeWithText("Audio").performScrollTo().performClick()
+        composeRule.onNodeWithText("Sunset").assertDoesNotExist()
+        composeRule.onNodeWithText("Audio · MP3", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Pulse (1).mp3").performClick()
+        composeRule.onNodeWithText("Images").performScrollTo().performClick()
+        composeRule.onNodeWithText("Pulse").assertDoesNotExist()
+        composeRule.onNodeWithText("Image · PNG", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Sunset (1).png").performClick()
+        composeRule.runOnIdle { assertEquals(listOf(audio, image), opened) }
+    }
+
+    @Test
     fun playlistsSearchOnlySavedPlaylistLinksAndOpenInBrowser() {
         val playlist = "https://www.youtube.com/playlist?list=sample"
         val model = LibraryViewModel(

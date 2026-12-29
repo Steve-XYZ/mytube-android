@@ -70,6 +70,8 @@ import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.download.directFile
+import com.mytube.android.download.unsupportedFileReason
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.navigation.AppDestination
@@ -233,9 +235,12 @@ fun MyTubeApp(
     val saveImage = downloadPermissionGate<Pair<String, Long>>(
         onDenied = { (_, gallery) -> browserViewModel.onImageQueued(gallery, storageDenied) },
     ) { (image, gallery), _ ->
+        if (backStack.last() != BrowserDestination || !browserViewModel.canQueueImage(gallery, image)) {
+            return@downloadPermissionGate
+        }
         downloadsViewModel.enqueueImage(image) { error ->
             if (error == null) haptics.performHapticFeedback(HapticFeedbackType.Confirm)
-            browserViewModel.onImageQueued(gallery, error)
+            browserViewModel.onImageQueued(gallery, error, image)
         }
     }
     val draftMessage = stringResource(R.string.draft_present)
@@ -250,7 +255,9 @@ fun MyTubeApp(
         hint = null
         val problem = when (result) {
             is PasteResult.Link -> {
-                if (format != null) {
+                // The clipboard hint cannot know the file type before consent. Never
+                // silently substitute an original file for a displayed conversion.
+                if (format != null && directFile(result.url) == null && unsupportedFileReason(result.url) == null) {
                     pasteError = null
                     downloadCopied(result.url to format)
                     return

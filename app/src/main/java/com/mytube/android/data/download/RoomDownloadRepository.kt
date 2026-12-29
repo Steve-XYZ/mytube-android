@@ -2,6 +2,7 @@ package com.mytube.android.data.download
 
 import androidx.room.withTransaction
 import com.mytube.android.data.browser.AppDatabase
+import com.mytube.android.download.isOriginalFile
 import com.mytube.android.download.isValidDownloadName
 import java.net.URI
 import java.util.UUID
@@ -94,7 +95,7 @@ class RoomDownloadRepository(
         if ((task.state == DownloadState.Failed || task.state == DownloadState.Cancelled) &&
             dao.hasActive(task.sourceUrl, task.formatPreset)
         ) throw DownloadAlreadyQueuedException()
-        dao.markQueued(id, now()) > 0
+        dao.markQueued(id, now(), task.isOriginalFile()) > 0
     }
 
     override suspend fun cancel(id: String): Boolean =

@@ -240,7 +240,7 @@ internal fun LibraryContent(
                             LibraryFilter.Bookmarks -> R.string.library_no_bookmarks to R.string.library_bookmark_hint
                             LibraryFilter.History -> R.string.library_no_history to R.string.library_history_hint
                             LibraryFilter.Videos -> R.string.library_no_videos to R.string.library_media_hint
-                            LibraryFilter.Audio -> R.string.library_no_audio to R.string.library_media_hint
+                            LibraryFilter.Audio -> R.string.library_no_audio to R.string.library_audio_hint
                             LibraryFilter.Images -> R.string.library_no_images to R.string.library_images_hint
                         }
                         EmptyStateCard(

@@ -42,7 +42,13 @@ internal fun mediaPreview(task: DownloadTask): MediaPreview {
         }
         value = previews.get(key) ?: withContext(decoder) {
             resolver.readPreview(uri, task.outputMimeType.orEmpty())
-        }.also { if (it.thumbnail != null) previews.put(key, it) }
+        }.also {
+            // Audio without artwork still has useful metadata. Avoid reopening the
+            // same file on every visit to Downloads and Library.
+            if (it.thumbnail != null || task.outputMimeType?.startsWith("audio/") == true &&
+                it.durationMs != null && it.bytes != null
+            ) previews.put(key, it)
+        }
     }
     return preview
 }
@@ -68,10 +74,14 @@ private fun ContentResolver.readPreview(uri: Uri, mime: String): MediaPreview {
     }
     if (Build.VERSION.SDK_INT >= 29) {
         image = runCatching { loadThumbnail(uri, Size(384, 228), null) }.getOrNull()
-    } else if (picture) {
+    }
+    // Some Downloads providers do not generate image thumbnails. Fall back to
+    // subsampling that local file only, even on recent Android versions.
+    if (picture && image == null) {
         image = runCatching {
             val options = BitmapFactory.Options().apply { inJustDecodeBounds = true; inSampleSize = 1 }
             openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+            if (options.outWidth <= 0 || options.outHeight <= 0) return@runCatching null
             options.inJustDecodeBounds = false
             while (maxOf(options.outWidth, options.outHeight) / options.inSampleSize > 768) {
                 options.inSampleSize *= 2

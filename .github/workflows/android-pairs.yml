@@ -12,6 +12,13 @@ jobs:
     if: github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    name: ${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [compare, direct-files]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,6 +39,12 @@ jobs:
           fi
           for build in base head; do
             rev=bda396bb1b6b19fd1f50e61769d9b91de148fae3
+            code=10
+            if [[ "$SCENARIO" == direct-files ]]; then
+              rev=bd2a0df08e51176934eddc992f7123315c097763
+              code=12
+              if [[ "$build" == head ]]; then code=13; fi
+            fi
             if [[ "$build" == head ]]; then rev=HEAD; fi
             dir="$RUNNER_TEMP/$build"
             mkdir "$dir"
@@ -43,13 +56,17 @@ jobs:
               if [[ "$build" == head ]]; then
                 mkdir -p app/src/androidTest/assets
                 ffmpeg -loglevel error -f lavfi -i testsrc2=size=240x136:rate=12 -t 12 -c:v libvpx -deadline realtime -b:v 100k app/src/androidTest/assets/local.webm
-                ./gradlew -PreleaseNumber=10 :app:assembleDebug :app:assembleDebugAndroidTest
+                if [[ "$SCENARIO" == direct-files ]]; then
+                  ffmpeg -loglevel error -f lavfi -i testsrc=size=128x96 -frames:v 1 -threads 1 app/src/androidTest/assets/photo.png
+                  ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=3 -c:a libmp3lame app/src/androidTest/assets/tone.mp3
+                fi
+                ./gradlew -PreleaseNumber="$code" :app:assembleDebug :app:assembleDebugAndroidTest
                 cp app/build/outputs/apk/androidTest/debug/*.apk "$RUNNER_TEMP/tests.apk"
               else
-                ./gradlew -PreleaseNumber=10 :app:assembleDebug
+                ./gradlew -PreleaseNumber="$code" :app:assembleDebug
               fi
               cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/$build.apk"
-              if [[ "$build" == head ]]; then
+              if [[ "$build" == head && "$SCENARIO" == compare ]]; then
                 ./gradlew -PreleaseNumber=12 :app:assembleDebug
                 cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/upgrade.apk"
               fi
@@ -83,7 +100,11 @@ jobs:
               adb shell wm dismiss-keyguard
               adb shell wm size
               adb shell wm density
-              python -u .github/bench/pairs.py
+              if [[ "$SCENARIO" == direct-files ]]; then
+                bash .github/bench/files.sh
+              else
+                python -u .github/bench/pairs.py
+              fi
               exit 0
             fi
             sleep 3

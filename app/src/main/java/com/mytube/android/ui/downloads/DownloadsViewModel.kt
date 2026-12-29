@@ -12,6 +12,8 @@ import com.mytube.android.data.download.isTerminal
 import com.mytube.android.data.settings.SettingsRepository
 import com.mytube.android.download.DownloadQueueController
 import com.mytube.android.download.DownloadSource
+import com.mytube.android.download.directFile
+import com.mytube.android.download.unsupportedFileReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +29,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// Keep classification tied to edits. Room may send many progress updates per second.
+data class DownloadLink(val text: String) {
+    internal val normalized = DownloadSource.normalize(text)
+    internal val direct = normalized?.let(::directFile)
+    internal val unsupported = normalized?.let(::unsupportedFileReason)
+}
+
 data class DownloadsUiState(
     val pasted: Boolean = false,
     val downloads: List<DownloadTask> = emptyList(),
@@ -36,11 +45,14 @@ data class DownloadsUiState(
     val sharedRequestId: Long? = null,
     // Nothing has been read yet. Showing an empty state now would flash a false message.
     val loading: Boolean = false,
+    private val resolved: DownloadLink? = null,
 ) {
-    val duplicate = sourceUrl.isNotEmpty() && downloads.isNotEmpty() &&
-        DownloadSource.normalize(sourceUrl)?.let { url ->
-            downloads.any { !it.state.isTerminal && it.sourceUrl == url && it.formatPreset == formatPreset }
-        } == true
+    private val link = resolved?.takeIf { it.text == sourceUrl } ?: DownloadLink(sourceUrl)
+    internal val direct = link.direct
+    internal val unsupported = link.unsupported
+    val duplicate = downloads.isNotEmpty() && link.normalized?.let { url ->
+        downloads.any { !it.state.isTerminal && it.sourceUrl == url && it.formatPreset == formatPreset }
+    } == true
 }
 
 private data class DownloadInputState(
@@ -50,6 +62,7 @@ private data class DownloadInputState(
     val isSubmitting: Boolean = false,
     val sharedRequestId: Long? = null,
 ) {
+    val link = DownloadLink(sourceUrl)
     val canPaste get() = sourceUrl.isEmpty() && !isSubmitting
 }
 
@@ -93,7 +106,8 @@ class DownloadsViewModel(
             pasted = input.pasted,
             downloads = downloads,
             sourceUrl = input.sourceUrl,
-            formatPreset = input.selectedFormat ?: settings.defaultDownloadFormat,
+            resolved = input.link,
+            formatPreset = input.link.direct?.preset ?: input.selectedFormat ?: settings.defaultDownloadFormat,
             isSubmitting = input.isSubmitting,
             sharedRequestId = input.sharedRequestId,
         )
@@ -134,12 +148,20 @@ class DownloadsViewModel(
         // A permission result is consent for the original form only. A repeated Share
         // may carry the same URL with a different request ID while the prompt is open.
         val current = inputState.value
-        if (current.isSubmitting || current.sourceUrl != sourceUrl || current.sharedRequestId != sharedRequestId ||
-            (current.selectedFormat != null && current.selectedFormat != formatPreset) || !formatPreset.userSelectable
-        ) return
+        if (current.isSubmitting || current.sourceUrl != sourceUrl || current.sharedRequestId != sharedRequestId) return
         val normalized = DownloadSource.normalize(sourceUrl)
         if (normalized == null) {
             messageChannel.trySend("Enter a valid HTTPS media page.")
+            return
+        }
+        unsupportedFileReason(normalized)?.let {
+            messageChannel.trySend(it)
+            return
+        }
+        val direct = directFile(normalized)
+        if (direct != null) {
+            if (formatPreset != direct.preset) return
+        } else if (!formatPreset.userSelectable || (current.selectedFormat != null && current.selectedFormat != formatPreset)) {
             return
         }
         val visible = uiState.value
@@ -176,8 +198,12 @@ class DownloadsViewModel(
         onResult: (String?) -> Unit,
     ) {
         val url = DownloadSource.normalize(source)
-        if (url == null || !format.userSelectable) {
+        if (url == null || !format.userSelectable || directFile(url)?.let { format != it.preset } == true) {
             onResult("This link or format is unavailable.")
+            return
+        }
+        unsupportedFileReason(url)?.let {
+            onResult(it)
             return
         }
         submit(url, format, fileName, onResult) { task ->

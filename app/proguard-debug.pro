@@ -65,3 +65,8 @@
 -keep interface com.mytube.android.data.browser.BrowserRepository { *; }
 -keep class com.mytube.android.data.browser.AppDatabase** { *; }
 -keep class androidx.room.RoomDatabase$Builder { public *; }
+
+# The offline picker fixtures use these constructors and composables directly.
+-keep class com.mytube.android.ui.browser.PageImageGalleryKt { public *; }
+-keep class com.mytube.android.ui.browser.ImageGalleryUiState { public *; }
+-keep class com.mytube.android.ui.browser.DetectedPageImage { public *; }

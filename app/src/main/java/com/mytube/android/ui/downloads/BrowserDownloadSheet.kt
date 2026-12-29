@@ -91,6 +91,8 @@ import androidx.compose.ui.unit.sp
 import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.download.isValidDownloadName
+import com.mytube.android.download.directFile
+import com.mytube.android.download.unsupportedFileReason
 import com.mytube.android.ui.browser.pageOrigin
 
 // Keep the sheet inside the browser viewport, above the page but below the navigation bar.
@@ -111,7 +113,9 @@ internal fun BrowserDownloadSheet(
 ) = key(url) {
     val preferred = defaultFormat.takeIf { it.userSelectable } ?: DownloadFormatPreset.Video720p
     var video by remember { mutableStateOf(preferred.takeUnless { it.audioOnly } ?: DownloadFormatPreset.Video720p) }
-    var audio by remember { mutableStateOf(preferred.audioOnly) }
+    val unsupported = remember(url) { unsupportedFileReason(url) }
+    val originalMp3 = remember(url) { directFile(url)?.preset == DownloadFormatPreset.AudioMp3 }
+    var audio by remember { mutableStateOf(originalMp3 || preferred.audioOnly) }
     var fileName by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf(false) }
     val format = if (audio) DownloadFormatPreset.AudioMp3 else video
@@ -121,7 +125,7 @@ internal fun BrowserDownloadSheet(
         if (!audio) video = preset
         onFormatChanged()
     }
-    val heading = if (audio) "Download audio" else "Download video"
+    val heading = if (unsupported != null) "Unsupported file" else if (audio) "Download audio" else "Download video"
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
     val shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
@@ -178,8 +182,17 @@ internal fun BrowserDownloadSheet(
                 ) {
                     if (short) SheetHeader(heading, !busy, drag, ::close)
                     Column(Modifier.padding(horizontal = 16.dp)) {
+                        if (unsupported != null) {
+                            Text(unsupported, Modifier.padding(vertical = 12.dp), color = colors.onSurface)
+                            return@Column
+                        }
                         MediaSummary(url, title, thumbnail, audio)
-                        FormatTabs(audio, !busy) { select(if (it) DownloadFormatPreset.AudioMp3 else video) }
+                        if (originalMp3) {
+                            Text(stringResource(R.string.direct_mp3_hint), Modifier.padding(vertical = 8.dp),
+                                style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        } else {
+                            FormatTabs(audio, !busy) { select(if (it) DownloadFormatPreset.AudioMp3 else video) }
+                        }
                         // The tab already chose video or audio. MP3 is the only audio format, so there is nothing to ask.
                         val choices = DownloadFormatPreset.entries.filter { it.userSelectable && it.audioOnly == audio }
                         Box(Modifier.animateContentSize(tween(Motion.Standard))) {
@@ -202,7 +215,11 @@ internal fun BrowserDownloadSheet(
                         Text(it, color = colors.error, fontSize = 13.sp, lineHeight = 17.sp,
                             modifier = Modifier.padding(bottom = 6.dp).semantics { liveRegion = LiveRegionMode.Polite })
                     }
-                    ConfirmDownload(format, enabled = !busy, adding = submitting) { onConfirm(format, fileName) }
+                    if (unsupported == null) {
+                        ConfirmDownload(format, enabled = !busy, adding = submitting) { onConfirm(format, fileName) }
+                    } else {
+                        TextButton(onClick = ::close) { Text("Close") }
+                    }
                     Spacer(Modifier.size(12.dp))
                 }
             }

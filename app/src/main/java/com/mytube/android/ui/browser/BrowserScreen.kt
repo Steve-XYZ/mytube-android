@@ -1,12 +1,5 @@
 package com.mytube.android.ui.browser
 
-import android.annotation.SuppressLint
-import android.webkit.CookieManager
-import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -47,18 +40,15 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -67,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
@@ -75,7 +64,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -605,126 +593,6 @@ private fun AddressField(
                 )
             }
         },
-    )
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun PageImageGallerySheet(
-    state: ImageGalleryUiState,
-    onDismiss: () -> Unit,
-    onDownload: (DetectedPageImage) -> Unit,
-    onViewDownloads: () -> Unit,
-) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp),
-        ) {
-            Text(
-                text = "Page images",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(bottom = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = when {
-                        state.isScanning -> "Looking for images on this page…"
-                        state.errorMessage != null -> state.errorMessage
-                        state.images.isEmpty() -> "No images big enough to save on this page."
-                        state.saveError != null -> state.saveError
-                        state.added > 0 -> pluralStringResource(R.plurals.gallery_added, state.added, state.added)
-                        else -> pluralStringResource(R.plurals.gallery_found, state.images.size, state.images.size)
-                    },
-                    modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-                    color = if (state.saveError != null) MaterialTheme.colorScheme.error
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                AnimatedVisibility(state.added > 0, enter = fadeIn(), exit = fadeOut()) {
-                    TextButton(onClick = onViewDownloads) { Text(stringResource(R.string.action_view)) }
-                }
-            }
-            when {
-                state.isScanning -> Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(260.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator()
-                }
-                state.errorMessage == null && state.images.isNotEmpty() -> ImageGalleryWebView(
-                    images = state.images,
-                    pageUrl = checkNotNull(state.pageUrl),
-                    onDownload = onDownload,
-                    onRendererGone = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(520.dp),
-                )
-                else -> Spacer(modifier = Modifier.height(80.dp))
-            }
-        }
-    }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun ImageGalleryWebView(
-    images: List<DetectedPageImage>,
-    pageUrl: String,
-    onDownload: (DetectedPageImage) -> Unit,
-    onRendererGone: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val imagesByUrl = images.associateBy(DetectedPageImage::url)
-    val save by rememberUpdatedState(onDownload)
-    AndroidView(
-        factory = { context ->
-            WebView(context).apply {
-                setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
-                settings.apply {
-                    javaScriptEnabled = false
-                    domStorageEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                }
-                webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(
-                        view: WebView,
-                        request: WebResourceRequest,
-                    ): Boolean {
-                        imagesByUrl[request.url.toString()]?.let { save(it) }
-                        return true
-                    }
-
-                    override fun onRenderProcessGone(
-                        view: WebView,
-                        detail: RenderProcessGoneDetail,
-                    ): Boolean {
-                        onRendererGone()
-                        return true
-                    }
-                }
-            }
-        },
-        update = { webView ->
-            webView.loadDataWithBaseURL(
-                pageUrl,
-                buildImageGalleryHtml(images),
-                "text/html",
-                "UTF-8",
-                null,
-            )
-        },
-        onRelease = WebView::destroy,
-        modifier = modifier,
     )
 }
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="picture_title">Page images</string>
+    <string name="picture_close">Close page images</string>
+    <string name="picture_scanning">Looking for images on this page…</string>
+    <string name="picture_none">No downloadable images found. Try again after the page loads.</string>
+    <string name="picture_destination">Save originals to %1$s. Only save images you have permission to use.</string>
+    <string name="picture_index">Image %1$d</string>
+    <string name="picture_preview">Preview</string>
+    <string name="picture_hide">Hide preview</string>
+    <string name="picture_save">Save</string>
+    <string name="picture_added">Added</string>
+    <string name="picture_preview_unavailable">Preview unavailable. Check your connection and try again.</string>
+    <string name="library_audio_hint">Add a direct MP3 link in Downloads to save audio you own.</string>
+    <string name="picture_file_type">Image · %1$s</string>
+    <string name="audio_file_type">Audio · %1$s</string>
+</resources>

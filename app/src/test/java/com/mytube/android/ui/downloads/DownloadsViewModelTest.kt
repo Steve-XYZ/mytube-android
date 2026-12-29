@@ -113,4 +113,40 @@ class DownloadsViewModelTest {
         model.enqueue(link, DownloadFormatPreset.AudioMp3)
         assertEquals(DownloadFormatPreset.AudioMp3, downloads.tasks.value.single().formatPreset)
     }
+
+    @Test fun `original audio and image links take precedence without changing the preferred format`() = runTest {
+        val tone = "https://fixtures.invalid/tone.mp3"
+        val photo = "https://fixtures.invalid/sky.png"
+        model.selectFormat(DownloadFormatPreset.Video480p)
+        model.updateSourceUrl(tone, 3)
+        assertEquals(DownloadFormatPreset.AudioMp3, model.uiState.first { it.sourceUrl == tone }.formatPreset)
+        model.enqueue(tone, DownloadFormatPreset.Video480p, 3)
+        assertEquals(0, downloads.tasks.value.size)
+        model.enqueue(tone, DownloadFormatPreset.AudioMp3, 3)
+        assertEquals(DownloadFormatPreset.AudioMp3, downloads.tasks.value.single().formatPreset)
+        model.selectFormat(DownloadFormatPreset.Video480p)
+        model.updateSourceUrl(photo)
+        assertEquals(DownloadFormatPreset.ImageOriginal, model.uiState.first { it.sourceUrl == photo }.formatPreset)
+        val other = "https://fixtures.invalid/other"
+        model.updateSourceUrl(other)
+        assertEquals(DownloadFormatPreset.Video480p, model.uiState.first { it.sourceUrl == other }.formatPreset)
+        model.enqueue(other, DownloadFormatPreset.ImageOriginal)
+        assertEquals(1, downloads.tasks.value.size)
+        model.updateSourceUrl(photo)
+        model.enqueue(photo, DownloadFormatPreset.ImageOriginal)
+        assertEquals(DownloadFormatPreset.ImageOriginal, downloads.tasks.value.single { it.sourceUrl == photo }.formatPreset)
+    }
+
+    @Test fun `unsupported direct files cannot enter the video workflow or bypass review`() = runTest {
+        for (file in listOf("clip.wav", "tile.svg", "voice.ogg", "song.flac", "album.m4a")) {
+            val link = "https://fixture.invalid/$file?download=true"
+            model.updateSourceUrl(link)
+            assertNotNull(model.uiState.first { it.sourceUrl == link }.unsupported)
+            model.enqueue(link, DownloadFormatPreset.Video720p)
+            var rejected = false
+            model.enqueueConfirmed(link, DownloadFormatPreset.AudioMp3, null) { rejected = it != null }
+            assertEquals(true, rejected)
+        }
+        assertEquals(0, downloads.tasks.value.size)
+    }
 }

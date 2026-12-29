@@ -127,7 +127,7 @@ class DownloadsScreenTest {
         )))
         showCompactScreen()
         composeRule.onNodeWithText("Add download").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Media page URL").performClick()
+        composeRule.onNodeWithContentDescription("Page or file URL").performClick()
         composeRule.onNodeWithText("Add download").assertExists()
         composeRule.runOnIdle { state.value = state.value.copy(sourceUrl = sourceUrl) }
         composeRule.onNodeWithText("Add download").performScrollTo().performClick()
@@ -193,7 +193,7 @@ class DownloadsScreenTest {
         state.value = DownloadsUiState()
         showCompactScreen()
         composeRule.onNodeWithText("Add download").performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription("Media page URL").assertIsFocused()
+        composeRule.onNodeWithContentDescription("Page or file URL").assertIsFocused()
         composeRule.onNodeWithText("Enter or paste a link first.").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
     }
@@ -205,7 +205,7 @@ class DownloadsScreenTest {
         composeRule.onNodeWithText("Add download").performScrollTo().performClick()
         composeRule.onNodeWithText("Enter a valid HTTPS media page.").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
-        composeRule.onNodeWithContentDescription("Media page URL").assertIsFocused()
+        composeRule.onNodeWithContentDescription("Page or file URL").assertIsFocused()
             .performTextReplacement(sourceUrl)
         composeRule.onNodeWithText("Enter a valid HTTPS media page.").assertDoesNotExist()
         composeRule.onNodeWithText("Add download").performScrollTo().performClick()
