@@ -87,7 +87,7 @@ for i, build in enumerate(["base", "head", "head", "base", "base", "head"]):
     # version codes so -r can alternate builds without any downgrade flags.
     apk = "upgrade" if i == 5 else build
     assert adb("install", "-r", "-t", str(work / f"{apk}.apk")).endswith("Success")
-    code = 11 if i == 5 else 10
+    code = 12 if i == 5 else 10
     assert f"versionCode={code} " in shell("dumpsys", "package", pkg)
     print("Installed code", code)
     if not i:

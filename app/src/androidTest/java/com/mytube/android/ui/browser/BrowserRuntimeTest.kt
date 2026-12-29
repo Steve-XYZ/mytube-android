@@ -178,6 +178,23 @@ class BrowserRuntimeTest {
         return start
     }
 
+    @Test fun retryReloadsTheSameTabDespiteLateProgressFromAnErrorPage() {
+        launchFixture("<title>Retry fixture</title>")
+        waitFor("fixture load complete") { page.progress == 100 && !vm.uiState.value.activeTab.isLoading }
+        rule.runOnIdle {
+            vm.onPageError(1, "Offline")
+            requireNotNull(page.webChromeClient).onProgressChanged(page, 50)
+            assertFalse(vm.uiState.value.activeTab.isLoading)
+        }
+        rule.onNodeWithText("Try again").assertIsDisplayed().performTouchInput { click() }
+        waitFor("retry after late progress") {
+            val tab = vm.uiState.value.activeTab
+            tab.errorMessage == null && !tab.isLoading && tab.destination() != null &&
+                tab.id == 1L && page.url == "$home/"
+        }
+        rule.onNodeWithText("Try again").assertDoesNotExist()
+    }
+
     @Test fun blockedNetworkShowsRecoveryAndRetryUsesTheSameTab() {
         disposableOnly()
         val url = "https://offline.invalid/fixture"

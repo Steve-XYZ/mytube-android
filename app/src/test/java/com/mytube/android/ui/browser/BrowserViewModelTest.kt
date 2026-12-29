@@ -99,6 +99,22 @@ class BrowserViewModelTest {
     }
 
     @Test
+    fun `late progress cannot turn Try again into Stop before a new navigation starts`() = runTest {
+        val vm = createViewModel()
+        val url = "https://offline.invalid/fixture"
+        vm.onPageStarted(1, url)
+        vm.onPageError(1, "Unavailable")
+        vm.onPageStateChanged(1, url, null, 50, true, false)
+        val failed = vm.uiState.value.activeTab
+        assertEquals("Unavailable", failed.errorMessage)
+        assertTrue(!failed.isLoading)
+        assertTrue(failed.canGoBack)
+        vm.onPageStarted(1, url)
+        assertNull(vm.uiState.value.activeTab.errorMessage)
+        assertTrue(vm.uiState.value.activeTab.isLoading)
+    }
+
+    @Test
     fun `failed pages are not added to history`() = runTest {
         val repository = FakeBrowserRepository()
         val viewModel = createViewModel(repository)

@@ -275,7 +275,9 @@ class BrowserViewModel(
                 committedOrigin = tab.committedOrigin?.takeUnless { url == null || (urlChanged && it != pageOrigin(url)) },
                 title = title?.takeIf(String::isNotBlank) ?: tab.title,
                 progress = progress.coerceIn(0, 100),
-                isLoading = progress < 100,
+                // WebView can report progress for its error document. Only a new
+                // page start clears the error and lets the button act as Stop again.
+                isLoading = tab.errorMessage == null && progress < 100,
                 canGoBack = canGoBack,
                 canGoForward = canGoForward,
                 detectedMedia = when {

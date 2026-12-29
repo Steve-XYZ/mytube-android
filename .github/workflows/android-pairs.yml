@@ -50,7 +50,7 @@ jobs:
               fi
               cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/$build.apk"
               if [[ "$build" == head ]]; then
-                ./gradlew -PreleaseNumber=11 :app:assembleDebug
+                ./gradlew -PreleaseNumber=12 :app:assembleDebug
                 cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/upgrade.apk"
               fi
             )
