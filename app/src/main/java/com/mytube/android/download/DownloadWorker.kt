@@ -31,6 +31,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -43,7 +44,7 @@ class DownloadWorker(
     private val repository = application.container.downloadRepository
     private val engine = application.container.youtubeDlEngine
     private val imageEngine = application.container.imageDownloadEngine
-    private val publisher = application.container.mediaStorePublisher
+    private val publications = application.container.publications
     private var activeDownloadId: String? = null
 
     override suspend fun doWork(): Result {
@@ -69,24 +70,14 @@ class DownloadWorker(
             }
         }
         val outputDirectory = partialDownload(applicationContext, downloadId)
-        var stage = DownloadStage.START
+        var stage = DownloadStage.SAVE
         var failed = false
         try {
+            if (publications.recover(downloadId)) return@coroutineScope Result.success()
+            stage = DownloadStage.START
             val downloaded = transfer(task, outputDirectory) { stage = it }
             stage = DownloadStage.SAVE
-            val transfer = currentCoroutineContext().job
-            val completed = publishAndRecord(
-                publish = { publisher.publish(downloaded.file, task.fileName) { transfer.ensureActive() } },
-                record = { published ->
-                    repository.complete(
-                        id = downloadId,
-                        outputUri = published.uri.toString(),
-                        outputMimeType = published.mimeType,
-                        fileName = published.fileName,
-                    )
-                },
-                discard = { published -> publisher.delete(published.uri) },
-            )
+            val completed = publications.save(downloadId, downloaded.file, task.fileName)
             if (completed) {
                 val title = repository.get(downloadId)?.title ?: task.title
                 FinishedNotifier.saved(applicationContext, downloadId, title)
@@ -148,7 +139,7 @@ class DownloadWorker(
                 )
                 val title = repository.get(downloadId)?.title ?: task.title
                 requireDownloadForeground {
-                    setForeground(createForegroundInfo(title, update.progress, update.etaSeconds))
+                    setForeground(createForegroundInfo(title, update.progress, update.etaSeconds, originalFile))
                 }
             }
         }
@@ -162,12 +153,30 @@ class DownloadWorker(
             }
             if (originalFile) {
                 stage(DownloadStage.FILE)
-                val metadata: suspend (String) -> Unit = { repository.updateTitle(downloadId, it) }
-                val result = if (task.formatPreset == DownloadFormatPreset.AudioMp3) {
+                var receivedHeaders = false
+                val metadata: suspend (String) -> Unit = {
+                    receivedHeaders = true
+                    repository.updateTitle(downloadId, it)
+                }
+                suspend fun fetch() = if (task.formatPreset == DownloadFormatPreset.AudioMp3) {
                     imageEngine.downloadMp3(task.sourceUrl, outputDirectory, metadata, onProgress)
                 } else {
                     imageEngine.download(task.sourceUrl, outputDirectory, metadata, onProgress)
                 }
+                // Only standalone recognized file links. No page, gallery scan or
+                // extractor retries. After a 200 response even a partial body restarts manually.
+                val result = if (directFile(task.sourceUrl)?.preset == task.formatPreset && runAttemptCount == 0) {
+                    withDirectRetry(onBackoff = { wait ->
+                        lastProgress.set(-1)
+                        progressUpdates.send(ProgressUpdate(0, wait / 1000))
+                        delay(wait)
+                        currentCoroutineContext().ensureActive()
+                        if (repository.get(downloadId)?.state != DownloadState.Running) {
+                            throw CancellationException("Download stopped")
+                        }
+                        progressUpdates.send(ProgressUpdate(0, null))
+                    }, transfer = ::fetch, canRepeat = { !receivedHeaders })
+                } else fetch()
                 // Large files without Content-Length also need feedback during the copy.
                 // For a single small block, Room sets 100 atomically with the final URI.
                 if (needsSavingStatus(result.file.length(), lastProgress.get())) {
@@ -214,6 +223,7 @@ class DownloadWorker(
         )
         val contentText = when {
             progress >= 100 -> applicationContext.getString(R.string.direct_saving)
+            progress == 0 && original && etaSeconds != null -> applicationContext.getString(R.string.direct_reconnecting)
             progress <= 0 && original -> applicationContext.getString(R.string.direct_receiving)
             progress <= 0 -> "Preparing download"
             etaSeconds != null -> applicationContext.getString(
@@ -297,13 +307,11 @@ internal suspend fun <T> publishAndRecord(
     val worker = currentCoroutineContext().job
     withContext(NonCancellable) {
         val newFile = publish()
-        var recorded = false
-        try {
-            recorded = worker.isActive && record(newFile)
-            recorded
-        } finally {
-            if (!recorded) discard(newFile)
-        }
+        // If the database throws, the commit outcome may be unknown. Leave
+        // the durable receipt intact so recovery can verify it before retrying.
+        val recorded = worker.isActive && record(newFile)
+        if (!recorded) discard(newFile)
+        recorded
     }
 }
 

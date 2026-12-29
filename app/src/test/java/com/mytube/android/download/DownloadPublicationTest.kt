@@ -72,4 +72,44 @@ class DownloadPublicationTest {
         assertTrue(finish("completed", true))
         assertEquals(listOf("paused"), removed)
     }
+
+    @Test
+    fun `an uncertain database response leaves the destination for reconciliation`() = runTest {
+        val removed = mutableListOf<String>()
+        val result = runCatching {
+            publishAndRecord(
+                publish = { "saved" },
+                record = { throw java.io.IOException("Unknown commit result") },
+                discard = { removed.add(it) },
+            )
+        }
+        assertTrue(result.isFailure)
+        assertTrue(removed.isEmpty())
+    }
+
+    @Test
+    fun `disk full gives storage advice and never replays a partial or deferred request`() = runTest {
+        val message = downloadErrorMessage(
+            java.io.IOException("ENOSPC"), com.mytube.android.data.download.DownloadFormatPreset.Video1080p,
+            DownloadStage.SAVE,
+        )
+        assertTrue(message.contains("Free up space"))
+        for (headers in listOf(true, false)) {
+            var calls = 0
+            val result = runCatching {
+                withDirectRetry<Unit>(
+                    onBackoff = { error("Unexpected retry") },
+                    transfer = {
+                        calls++
+                        if (headers) throw java.net.SocketTimeoutException()
+                        else throw directResponseFailure(503, retryAfter = true)
+                    },
+                    canRepeat = { !headers },
+                )
+            }
+            assertEquals(1, calls)
+            if (headers) assertTrue(result.exceptionOrNull() is java.net.SocketTimeoutException)
+            else assertTrue(result.exceptionOrNull() is DirectFileException)
+        }
+    }
 }

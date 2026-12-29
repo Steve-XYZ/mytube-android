@@ -38,7 +38,7 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           builds="base head"
-          if [[ "$SCENARIO" == direct-files ]]; then builds="base previous head"; fi
+          if [[ "$SCENARIO" == direct-files ]]; then builds="base previous before head"; fi
           for build in $builds; do
             rev=bda396bb1b6b19fd1f50e61769d9b91de148fae3
             code=10
@@ -49,7 +49,11 @@ jobs:
                 rev=d641e5af8f98e7186b82dda71862cce9b62826bf
                 code=13
               fi
-              if [[ "$build" == head ]]; then code=14; fi
+              if [[ "$build" == before ]]; then
+                rev=482f1645a52a7442e24eb49b9e2ef491ccd84d2c
+                code=14
+              fi
+              if [[ "$build" == head ]]; then code=15; fi
             fi
             if [[ "$build" == head ]]; then rev=HEAD; fi
             dir="$RUNNER_TEMP/$build"

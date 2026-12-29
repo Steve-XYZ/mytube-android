@@ -26,10 +26,18 @@ for variant in baseline candidate; do
     adb shell am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n "$pkg/$suite.MainActivity"
     variant=previous
     run_fixture bench.LegacyFailureTest 1
-    variant=candidate
     adb shell am force-stop "$pkg"
+    adb install -r -t "$RUNNER_TEMP/before.apk" | grep Success
+    adb shell dumpsys package "$pkg" | grep "versionCode=14 "
+    variant=seed-old
+    run_fixture bench.BeforePublicationTest 1
+    adb shell am force-stop "$pkg"
+    variant=verify-old
+    run_fixture bench.BeforePublicationTest 1
+    adb shell am force-stop "$pkg"
+    variant=candidate
     apk=head
-    version=14
+    version=15
   fi
   adb install -r -t "$RUNNER_TEMP/$apk.apk" | grep Success
   adb shell dumpsys package "$pkg" | grep "versionCode=$version "
@@ -44,8 +52,50 @@ for variant in baseline candidate; do
   run_fixture bench.DirectFileTest 1
 done
 run_fixture bench.VideoRecoveryTest 1
+run_fixture bench.DirectBackoffTest 1
 run_fixture download.DirectValidationTest 4
 run_fixture bench.DirectGalleryTest 1
 adb logcat -d -s MyTubeBench:I > "$RUNNER_TEMP/measurements.txt"
 grep 'retained_pngs=3 bytes=exact' "$RUNNER_TEMP/measurements.txt"
 grep 'gallery_open=readable_image_intent_intercepted' "$RUNNER_TEMP/measurements.txt"
+
+# Kill the disposable emulator process only after all outstanding writes reach
+# their designated recovery boundaries. The seed is deliberately not allowed to finish.
+for interruption in stop reboot; do
+  echo "Recovery trial $interruption"
+  adb logcat -c
+  timeout 180 adb shell am instrument -w -e ephemeral true -e phase seed \
+    -e class "$suite.bench.PublicationDeathTest" "$runner" > "$RUNNER_TEMP/seed.txt" &
+  seed=$!
+  for i in {1..90}; do
+    adb logcat -d -s MyTubeBench:I > "$RUNNER_TEMP/receipt.txt"
+    if grep 'PUBLICATION_SEEDED' "$RUNNER_TEMP/receipt.txt"; then break; fi
+    if ! kill -0 "$seed" 2>/dev/null; then cat "$RUNNER_TEMP/seed.txt"; exit 1; fi
+    sleep 1
+  done
+  grep -q PUBLICATION_SEEDED "$RUNNER_TEMP/receipt.txt"
+  adb shell am force-stop "$pkg"
+  wait "$seed" || true
+  if [[ "$interruption" == reboot ]]; then
+    test "$(adb shell getprop ro.kernel.qemu)" = 1
+    before=$(adb shell settings get global boot_count)
+    adb reboot
+    sleep 6
+    timeout 120 adb wait-for-device
+    for i in {1..90}; do
+      if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null)" == 1 ]] &&
+          adb shell pm path android | grep -q package; then break; fi
+      sleep 2
+    done
+    test "$(adb shell getprop sys.boot_completed)" = 1
+    after=$(adb shell settings get global boot_count)
+    echo "Emulator boot count $before -> $after"
+    test "$after" -gt "$before"
+    adb shell input keyevent KEYCODE_WAKEUP
+    adb shell wm dismiss-keyguard
+  fi
+  timeout 120 adb shell am instrument -w -e ephemeral true -e phase verify \
+    -e class "$suite.bench.PublicationDeathTest" "$runner" | tee "$RUNNER_TEMP/recovered.txt"
+  grep -F 'OK (1 test)' "$RUNNER_TEMP/recovered.txt"
+  adb logcat -d -s MyTubeBench:I | grep 'PUBLICATION_VERIFIED'
+done

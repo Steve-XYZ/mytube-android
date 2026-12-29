@@ -22,6 +22,7 @@ internal class DirectFileException(
     val reason: String,
     val status: Int? = null,
     val canRetry: Boolean = true,
+    val retryAfter: Boolean = false,
 ) : IllegalArgumentException(reason)
 
 /** Anonymous, byte-for-byte transfers. A retry starts a new request without assuming range support. */
@@ -142,7 +143,7 @@ class ImageDownloadEngine(
                             current = URI(current).resolve(location).toString()
                             null
                         }
-                        else -> throw directResponseFailure(status)
+                        else -> throw directResponseFailure(status, connection.getHeaderField("Retry-After") != null)
                     }
                 } catch (error: Exception) {
                     // An interrupted stream can throw an IOException after the user tapped Cancel.

@@ -768,6 +768,7 @@ private fun DownloadStatus(task: DownloadTask, original: Boolean) {
         DownloadState.Failed -> stringResource(R.string.downloads_failed)
         DownloadState.Cancelled -> stringResource(R.string.downloads_cancelled)
         DownloadState.Running -> when {
+            original && task.progress == 0 && task.etaSeconds != null -> stringResource(R.string.direct_reconnecting)
             original && task.progress <= 0 -> stringResource(R.string.direct_receiving)
             original && task.progress >= 100 -> stringResource(R.string.direct_saving)
             task.progress <= 0 -> stringResource(R.string.downloads_preparing)

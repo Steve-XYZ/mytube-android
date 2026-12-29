@@ -66,10 +66,10 @@ private fun fromHttp(status: Int): Failure = when (status) {
     else -> Failure(Issue.SOURCE, "The site rejected this request. Check the original link.", status)
 }
 
-internal fun directResponseFailure(status: Int): DirectFileException {
+internal fun directResponseFailure(status: Int, retryAfter: Boolean = false): DirectFileException {
     val failure = if (status in 400..599) fromHttp(status)
         else Failure(Issue.SERVICE, "The site couldn't send this file. Try again later.")
-    return DirectFileException(failure.message, failure.status, failure.issue.retry)
+    return DirectFileException(failure.message, failure.status, failure.issue.retry, retryAfter)
 }
 
 internal fun downloadErrorMessage(
@@ -79,6 +79,9 @@ internal fun downloadErrorMessage(
 ): String = classify(error, preset, stage).display(stage)
 
 private fun classify(error: Throwable, preset: DownloadFormatPreset, stage: DownloadStage): Failure {
+    if (error is IncompleteSave) {
+        return Failure(Issue.STORAGE, "The saved bytes didn’t match the download. Check free space and retry.")
+    }
     if (error is DirectFileException) return error.status?.let(::fromHttp) ?: Failure(Issue.FILE, error.reason)
     if (error is InvalidDownloadSource) {
         return Failure(Issue.SOURCE, "This link cannot be downloaded. Add a direct HTTPS media link without account information.")
@@ -96,7 +99,10 @@ private fun classify(error: Throwable, preset: DownloadFormatPreset, stage: Down
     }
     val causes = generateSequence(error) { it.cause }.take(6).toList()
     val detail = causes.joinToString(" ", transform = ::terminalDetail)
-    if (stage == DownloadStage.SAVE && (causes.any { it is SecurityException } ||
+    if (stage == DownloadStage.SAVE && ("no space left" in detail || "enospc" in detail)) {
+        return Failure(Issue.STORAGE, "There isn't enough storage. Free up space and retry.")
+    }
+    if (stage == DownloadStage.SAVE && (causes.any { it is SecurityException || it is java.io.IOException } ||
         "access denied" in detail || "permission denied" in detail || "eacces" in detail)
     ) return Failure(Issue.STORAGE, "Android couldn’t save this file. Check storage access and retry.")
     val statuses = statusPattern.findAll(detail).map {

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.security.MessageDigest
 
 data class PublishedMedia(
     val uri: Uri,
@@ -14,17 +15,29 @@ data class PublishedMedia(
     val fileName: String,
 )
 
+internal data class StoredTarget(val media: PublishedMedia, val pending: Boolean)
+internal class IncompleteSave : Exception()
+
 class MediaStorePublisher(
     context: Context,
 ) {
     private val resolver = context.applicationContext.contentResolver
+    private val packageName = context.packageName
 
     fun publish(file: File): PublishedMedia = publish(file, null)
 
-    fun publish(file: File, requestedName: String?): PublishedMedia = publish(file, requestedName) {}
+    fun publish(file: File, requestedName: String?): PublishedMedia {
+        val target = reserve(file, requestedName)
+        try {
+            copy(target, file) {}
+            return finish(target)
+        } catch (error: Throwable) {
+            runCatching { delete(target.uri) }
+            throw error
+        }
+    }
 
-    internal fun publish(file: File, requestedName: String?, checkActive: () -> Unit): PublishedMedia {
-        checkActive()
+    internal fun reserve(file: File, requestedName: String?): PublishedMedia {
         val displayName = publicationName(file, requestedName)
         val mimeType = mimeTypeFor(file.extension)
         val collection = collectionFor(mimeType)
@@ -53,48 +66,94 @@ class MediaStorePublisher(
             throw error
         }
 
-        try {
-            checkNotNull(resolver.openOutputStream(uri, "w")).use { output ->
-                file.inputStream().use { input ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        checkActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                    }
+        return PublishedMedia(uri, mimeType, legacyFile?.name ?: displayName)
+    }
+
+    internal fun copy(target: PublishedMedia, file: File, checkActive: () -> Unit): ByteArray {
+        val length = file.length()
+        if (length == 0L) throw IncompleteSave()
+        val hash = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(64 * 1024)
+        var total = 0L
+        checkNotNull(resolver.openOutputStream(target.uri, "w")).use { output ->
+            file.inputStream().use { input ->
+                while (true) {
+                    checkActive()
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    hash.update(buffer, 0, count)
+                    total += count
                 }
             }
-            checkActive()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                val changed = resolver.update(
-                    uri,
-                    ContentValues().apply {
-                        put(MediaStore.MediaColumns.IS_PENDING, 0)
-                    },
-                    null,
-                    null,
-                )
-                check(changed == 1) { "Unable to finalize the destination file" }
-            }
-        } catch (error: Throwable) {
-            runCatching { resolver.delete(uri, null, null) }
-            legacyFile?.delete()
-            throw error
         }
+        if (total != length) throw IncompleteSave()
+        val digest = hash.digest()
+        if (!matches(target.uri, digest, checkActive)) throw IncompleteSave()
+        return digest
+    }
 
-        return PublishedMedia(
-            uri = uri,
-            mimeType = mimeType,
-            fileName = legacyFile?.name ?: run {
-                // The provider may have appended a duplicate-name suffix. A metadata
-                // lookup failure must not discard a successfully published download.
-                runCatching {
-                    resolver.query(uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-                }.getOrNull() ?: displayName
-            },
+    internal fun matches(uri: Uri, expected: ByteArray, checkActive: () -> Unit): Boolean {
+        val hash = MessageDigest.getInstance("SHA-256")
+        checkNotNull(resolver.openInputStream(uri)).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                checkActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                hash.update(buffer, 0, count)
+            }
+        }
+        return expected.contentEquals(hash.digest())
+    }
+
+    internal fun finish(target: PublishedMedia): PublishedMedia {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return target
+        val changed = resolver.update(
+            target.uri,
+            ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+            null,
+            null,
         )
+        check(changed == 1) { "Unable to finalize the destination file" }
+        val actualName = runCatching {
+            resolver.query(target.uri, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        }.getOrNull()
+        return target.copy(fileName = actualName ?: target.fileName)
+    }
+
+    // Recovery never searches shared storage by title. Match the exact reserved row,
+    // owner and directory before attempting to finish or discard it.
+    @Suppress("DEPRECATION")
+    internal fun inspect(target: PublishedMedia): StoredTarget? {
+        val modern = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val columns = if (modern) arrayOf(
+            MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.OWNER_PACKAGE_NAME,
+            MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING,
+        ) else arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.DATA)
+        val uri = target.uri
+        check(uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY)
+        return checkNotNull(resolver.query(uri, columns, null, null, null)).use {
+            if (!it.moveToFirst()) return null
+            if (modern) {
+                check(it.getString(1) == packageName)
+                check(it.getString(2)?.trimEnd('/') == "${Environment.DIRECTORY_DOWNLOADS}/MyTube")
+            } else {
+                val folder = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    "MyTube",
+                )
+                check(File(it.getString(1)).canonicalFile == File(folder, target.fileName).canonicalFile)
+            }
+            StoredTarget(target.copy(fileName = it.getString(0) ?: target.fileName), modern && it.getInt(3) == 1)
+        }
+    }
+
+    internal fun removeReservation(target: PublishedMedia) {
+        check(resolver.delete(target.uri, null, null) == 1 || inspect(target) == null) {
+            "Unable to remove the destination file"
+        }
     }
 
     fun delete(uri: Uri) {
