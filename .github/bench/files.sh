@@ -56,6 +56,7 @@ run_fixture bench.DirectBackoffTest 1
 run_fixture download.DirectValidationTest 4
 run_fixture bench.DirectGalleryTest 1
 adb logcat -d -s MyTubeBench:I > "$RUNNER_TEMP/measurements.txt"
+grep -E 'BEFORE_VISIBLE|backoff cases=|direct .*offline_retry|direct .*pause_restart' "$RUNNER_TEMP/measurements.txt" || true
 grep 'retained_pngs=3 bytes=exact' "$RUNNER_TEMP/measurements.txt"
 grep 'gallery_open=readable_image_intent_intercepted' "$RUNNER_TEMP/measurements.txt"
 

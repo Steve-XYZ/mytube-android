@@ -2,6 +2,8 @@ package com.mytube.android.download
 
 import android.content.Context
 import android.net.Uri
+import android.os.Environment
+import android.os.SystemClock
 import android.util.AtomicFile
 import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadState
@@ -124,9 +126,11 @@ internal class PublicationJournal(
         val ids = folder.listFiles().orEmpty().mapNotNull { file ->
             file.name.removeSuffix(".bak").takeIf { it.endsWith(".save") }?.removeSuffix(".save")
         }.distinct()
+        // Share one boot grace period across the queue, even if the volume never mounts.
+        val deadline = mountDeadline()
         for (id in ids) {
             try {
-                DownloadAttempts.run(id) { recover(id) }
+                DownloadAttempts.run(id) { recover(id, deadline) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -136,29 +140,38 @@ internal class PublicationJournal(
         }
     }
 
-    // Boot-complete can precede the volume becoming available to MediaStore.
-    // Retry only local lookups, never a transfer or a write. No delay in the normal case.
-    private suspend fun inspectAfterMount(media: PublishedMedia): StoredTarget? {
-        if (android.os.SystemClock.elapsedRealtime() < 120_000L) {
-            for (wait in listOf(250L, 750L, 1_500L)) {
-                if (android.os.Environment.getExternalStorageState() == android.os.Environment.MEDIA_MOUNTED) {
-                    try {
-                        store.inspect(media)?.let { return it }
-                    } catch (_: IllegalStateException) {
-                        // Recheck transiently missing owner/directory metadata. All
-                        // identity checks must still pass on the successful read.
-                    }
+    private fun mountDeadline(): Long {
+        val now = SystemClock.elapsedRealtime()
+        return if (now < 120_000L) now + 25_000L else 0L
+    }
+
+    // On boot Android can report MEDIA_MOUNTED while the provider still throws
+    // IllegalArgumentException ("Volume external_primary not found"). Retry only
+    // local lookups on IO. Never change the URI or skip an ownership check.
+    private suspend fun inspectAfterMount(media: PublishedMedia, deadline: Long): StoredTarget? {
+        var wait = 250L
+        var missingReads = 0
+        while (SystemClock.elapsedRealtime() < deadline) {
+            if (Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED) {
+                try {
+                    val stored = store.inspect(media)
+                    if (stored != null || ++missingReads >= 4) return stored
+                } catch (_: IllegalArgumentException) {
+                    // The volume is not registered with the media provider yet.
+                } catch (_: IllegalStateException) {
+                    // Owner and directory metadata may still be unavailable.
                 }
-                delay(wait)
             }
+            delay(minOf(wait, deadline - SystemClock.elapsedRealtime()))
+            wait = minOf(wait * 2, 2_000L)
         }
-        check(android.os.Environment.getExternalStorageState() == android.os.Environment.MEDIA_MOUNTED)
+        check(Environment.getExternalStorageState() == Environment.MEDIA_MOUNTED)
         return store.inspect(media)
     }
 
     // Called both at app startup and before a worker is allowed to transfer.
     // True means this attempt is resolved locally, including an explicit failure.
-    suspend fun recover(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun recover(id: String, deadline: Long = mountDeadline()): Boolean = withContext(Dispatchers.IO) {
         val journal = entry(id)
         if (!journal.exists()) return@withContext false
         val task = repository.get(id)
@@ -170,7 +183,7 @@ internal class PublicationJournal(
         // Requeued items run this check after the worker has claimed them.
         if (task?.state == DownloadState.Queued) return@withContext false
         val (media, digest) = read(id)
-        val stored = inspectAfterMount(media)
+        val stored = inspectAfterMount(media, deadline)
         if (task?.state != DownloadState.Running) {
             when {
                 stored == null -> journal.delete()
