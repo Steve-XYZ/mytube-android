@@ -74,14 +74,19 @@ What it proves:
 
 ### Install the app
 
-Every push to `main` publishes a signed installer:
-<https://github.com/Steve-XYZ/mytube-android/releases/latest/download/MyTube.apk>
+Pushes to `main` check the release build when the original signing key is
+configured. The runner keeps the installers local to the job. Public GitHub
+Releases require a separate dispatch of the Release workflow on `main`.
 
-Each one updates the previous one and keeps its data. This depends on one signing
-key, stored in the repository secrets `RELEASE_KEYSTORE` and
-`RELEASE_KEYSTORE_PASSWORD`. `scripts/create-release-key.sh` creates it once and
-keeps a copy in `~/.mytube-release`. Back that folder up. Without the key, an
-update is impossible and the app has to be uninstalled first.
+An in-place update requires the original signing key and a higher version code.
+For private builds, configure `MYTUBE_KEYSTORE` and `MYTUBE_KEYSTORE_PASSWORD`
+in the trusted build environment and pass `-PreleaseNumber=<next code>` to
+`:app:assembleRelease`. Verify the package and signing certificate against the
+installed release before distribution. An unsigned build cannot update the app.
+
+The workflow uses `RELEASE_KEYSTORE` and `RELEASE_KEYSTORE_PASSWORD`. Restore an
+existing key from its original secure backup. The initial setup script can
+create a different key and dispatch a public release. Avoid it for updates.
 
 Debug builds install as a separate app called MyTube dev.
 
