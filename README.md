@@ -72,7 +72,51 @@ What it proves:
 - download with format selection + ffmpeg merge (`bv*+ba` → mp4)
 - share-target (`ACTION_SEND`) entry point
 
-### Install the app
+### MyTube Personal
+
+The permanent private app is **MyTube Personal** (`com.mytube.android.personal`).
+It has its own launcher, Share target, database, settings, WebView and
+`Download/MyTube Personal` folder. The first installation starts empty.
+It does not update or import data from MyTube or MyTube Preview. Keep both
+installed to retain access to their existing libraries. Public media folders
+remain accessible to other apps according to Android storage permissions.
+
+Build the unsigned ARM64 package from a verified main checkout, with the
+original app's signing environment unset. Use code 1 for the first installation.
+For updates use a code above every
+previous Personal build. Record the code, commit, installer checksum and signing
+certificate with the private release. Version names may repeat. The code and
+certificate determine update eligibility.
+
+```bash
+./gradlew :app:assemblePersonal -PreleaseNumber=1
+```
+
+The owner provisions one dedicated long-lived PKCS12 signing identity on a
+trusted signing host. Keep a secure backup and a separately verified copy of
+the public certificate fingerprint. Never use the old release, Preview, debug
+or CI key. Losing the key prevents further in-place updates.
+
+On that host, `MYTUBE_PERSONAL_VAULT` names a private directory outside the
+checkout. Mount `personal.p12` with alias `mytube-personal`, a protected secret
+file `password.txt` for the store and key, and `certificate.sha256` containing
+the independently approved SHA-256 fingerprint of the signing certificate.
+Use owner-only access. Keep secret values out of commands, logs and uploads.
+Install JDK 17 and Android build tools on PATH. With the verified unsigned
+build at the path below, sign locally into a new private file.
+
+```bash
+scripts/sign-personal.sh app/build/outputs/apk/personal/app-arm64-v8a-personal-unsigned.apk \
+  "$HOME/MyTube-Personal-1.apk" FIRST-INSTALL
+```
+
+For every update, substitute the previous signed Personal APK path for
+`FIRST-INSTALL` and choose a new output name. The script verifies the previous
+certificate, package and version before signing. Test the update with data on
+a separate device before private delivery. Public release workflows and
+`create-release-key.sh` are for the original app only.
+
+### Original MyTube
 
 Pushes to `main` check the release build when the original signing key is
 configured. The runner keeps the installers local to the job. Public GitHub

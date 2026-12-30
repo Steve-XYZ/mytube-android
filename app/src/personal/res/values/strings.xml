@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MyTube Personal</string>
+    <!-- Storage identity is stable across language and launcher name changes. -->
+    <string name="download_directory" translatable="false">MyTube Personal</string>
+    <string name="direct_destination">Download/MyTube Personal</string>
+    <string name="settings_download_location">Files are saved to Download/MyTube Personal and remain available to other media apps.</string>
+</resources>
