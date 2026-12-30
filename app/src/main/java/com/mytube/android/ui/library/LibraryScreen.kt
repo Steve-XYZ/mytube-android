@@ -67,6 +67,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -153,9 +154,16 @@ internal fun LibraryContent(
 ) {
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.All) }
     var query by rememberSaveable { mutableStateOf("") }
-    var confirmClear by remember { mutableStateOf(false) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
     val term = query.trim()
+    // All shows only the first few rows, with counts from the original lists.
+    // Reuse those lists instead of scanning and copying them on each tab visit.
+    val preview = filter == LibraryFilter.All && term.isEmpty()
     val media = remember(uiState.downloads, filter, term) {
+        if (preview) return@remember uiState.downloads
+        if (filter == LibraryFilter.Bookmarks || filter == LibraryFilter.History ||
+            filter == LibraryFilter.Playlists
+        ) return@remember emptyList<DownloadTask>()
         uiState.downloads.filter { item ->
             val audio = item.formatPreset.audioOnly || item.outputMimeType?.startsWith("audio/") == true
             val image = item.formatPreset == DownloadFormatPreset.ImageOriginal ||
@@ -167,26 +175,28 @@ internal fun LibraryContent(
                 LibraryFilter.Videos -> !audio && !image
                 else -> false
             }
-            matches && (item.title.contains(term, true) || item.fileName?.contains(term, true) == true)
+            matches && (term.isEmpty() || item.title.contains(term, true) || item.fileName?.contains(term, true) == true)
         }
     }
     val bookmarks = remember(uiState.bookmarks, filter, term) {
-        when (filter) {
+        val links = when (filter) {
             LibraryFilter.All, LibraryFilter.Bookmarks -> uiState.bookmarks
             LibraryFilter.Playlists -> uiState.bookmarks.filter { playlistLink(it.url) }
             else -> emptyList()
-        }.filter { it.title.contains(term, true) || it.url.contains(term, true) }
+        }
+        if (term.isEmpty()) links else links.filter { it.title.contains(term, true) || it.url.contains(term, true) }
     }
     val history = remember(uiState.history, filter, term) {
-        if (filter == LibraryFilter.All || filter == LibraryFilter.History) {
-            uiState.history.filter { it.title.contains(term, true) || it.url.contains(term, true) }
-        } else emptyList()
+        when {
+            filter != LibraryFilter.All && filter != LibraryFilter.History -> emptyList()
+            term.isEmpty() -> uiState.history
+            else -> uiState.history.filter { it.title.contains(term, true) || it.url.contains(term, true) }
+        }
     }
-    // Searching shows every match. Browsing All shows a preview.
-    val preview = filter == LibraryFilter.All && term.isEmpty()
     val colors = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val listState = rememberLazyListState()
+    val title = stringResource(R.string.library_title)
     fun choose(option: LibraryFilter) {
         filter = option
         focus.clearFocus()
@@ -196,14 +206,14 @@ internal fun LibraryContent(
     LaunchedEffect(Unit) { reselected.collect { launch { listState.animateScrollToItem(0) } } }
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().semantics { paneTitle = title },
         contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item(key = "header") {
             Column(Modifier.background(colors.surface)) {
                 Text(
-                    stringResource(R.string.library_title),
+                    title,
                     Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp).semantics { heading() },
                     style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold,
                 )
@@ -230,7 +240,7 @@ internal fun LibraryContent(
                             LibraryFilter.Bookmarks -> R.string.library_no_bookmarks to R.string.library_bookmark_hint
                             LibraryFilter.History -> R.string.library_no_history to R.string.library_history_hint
                             LibraryFilter.Videos -> R.string.library_no_videos to R.string.library_media_hint
-                            LibraryFilter.Audio -> R.string.library_no_audio to R.string.library_media_hint
+                            LibraryFilter.Audio -> R.string.library_no_audio to R.string.library_audio_hint
                             LibraryFilter.Images -> R.string.library_no_images to R.string.library_images_hint
                         }
                         EmptyStateCard(
@@ -259,7 +269,9 @@ internal fun LibraryContent(
                     stringResource(if (filter == LibraryFilter.Playlists) R.string.playlist_links else R.string.library_bookmarks),
                     bookmarks.size, Modifier.animateItem(),
                 ) {
-                    if (preview && bookmarks.size > PreviewCount) SeeAll { choose(LibraryFilter.Bookmarks) }
+                    if (preview && bookmarks.size > PreviewCount) {
+                        SeeAll(LibraryFilter.Bookmarks) { choose(LibraryFilter.Bookmarks) }
+                    }
                 }
             }
             items(
@@ -281,10 +293,16 @@ internal fun LibraryContent(
         if (history.isNotEmpty()) {
             item(key = "history") {
                 SectionTitle(stringResource(R.string.library_history), history.size, Modifier.animateItem()) {
-                    if (preview && history.size > PreviewCount) SeeAll { choose(LibraryFilter.History) }
+                    if (preview && history.size > PreviewCount) {
+                        SeeAll(LibraryFilter.History) { choose(LibraryFilter.History) }
+                    }
                     // Offer this only where the whole list is on screen, not beside a search result.
-                    else if (term.isEmpty()) TextButton(onClick = { confirmClear = true }) {
-                        Text(stringResource(R.string.library_clear_history))
+                    else if (term.isEmpty()) {
+                        val clear = stringResource(R.string.library_clear_confirm)
+                        TextButton(
+                            onClick = { confirmClear = true },
+                            modifier = Modifier.semantics { contentDescription = clear },
+                        ) { Text(stringResource(R.string.library_clear_history)) }
                     }
                 }
             }
@@ -308,7 +326,7 @@ internal fun LibraryContent(
             }
         }
     }
-    if (confirmClear) {
+    if (confirmClear && !uiState.loading && uiState.history.isNotEmpty()) {
         val count = uiState.history.size
         AlertDialog(
             onDismissRequest = { confirmClear = false },
@@ -352,7 +370,8 @@ private fun FilterChips(filter: LibraryFilter, onSelect: (LibraryFilter) -> Unit
             Box(
                 Modifier.heightIn(min = 48.dp)
                     .onPlaced { centers[option] = it.positionInParent().x.toInt() + it.size.width / 2 }
-                    .selectable(active, interactionSource = null, indication = null, role = Role.Tab) { onSelect(option) },
+                    .clip(CircleShape)
+                    .selectable(active, role = Role.Tab) { onSelect(option) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -406,8 +425,11 @@ private fun SearchField(query: String, onChange: (String) -> Unit, onDone: () ->
 }
 
 @Composable
-private fun SeeAll(onClick: () -> Unit) {
-    TextButton(onClick = onClick) { Text(stringResource(R.string.library_see_all)) }
+private fun SeeAll(section: LibraryFilter, onClick: () -> Unit) {
+    val description = stringResource(R.string.library_see_section, stringResource(section.label))
+    TextButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = description }) {
+        Text(stringResource(R.string.library_see_all))
+    }
 }
 
 @Composable

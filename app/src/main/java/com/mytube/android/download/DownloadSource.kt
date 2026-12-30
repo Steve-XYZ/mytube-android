@@ -1,5 +1,6 @@
 package com.mytube.android.download
 
+import com.mytube.android.share.isAccountLink
 import java.net.URI
 
 object DownloadSource {
@@ -16,10 +17,13 @@ object DownloadSource {
         return candidate.takeIf(::isSafe)
     }
 
-    private fun isSafe(value: String): Boolean = runCatching {
+    internal fun isSafe(value: String): Boolean = runCatching {
         val uri = URI(value)
+        val host = uri.host ?: return false
+        val port = if (uri.port == -1) "" else ":${uri.port}"
         uri.scheme.equals("https", ignoreCase = true) &&
-            !uri.host.isNullOrBlank() &&
-            uri.userInfo == null
+            (uri.port == -1 || uri.port in 1..65535) &&
+            uri.rawAuthority.equals(host + port, ignoreCase = true) &&
+            uri.rawUserInfo == null && !isAccountLink(uri)
     }.getOrDefault(false)
 }

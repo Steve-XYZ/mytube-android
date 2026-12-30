@@ -118,7 +118,7 @@ object MediaUrlClassifier {
         )
     }
 
-    fun isLikelyMediaUrl(url: String): Boolean = classify(url).isMediaPage
+    fun isLikelyMediaUrl(url: String): Boolean = classify(url).isMediaPage || directFile(url) != null
 
     fun isDirectMediaResourceUrl(url: String): Boolean {
         val parsed = runCatching { URI(url) }.getOrNull() ?: return false

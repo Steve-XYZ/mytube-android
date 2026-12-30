@@ -10,6 +10,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeDownloads(): Flow<List<DownloadTask>>
 
+    @Query("SELECT COUNT(*) FROM downloads WHERE state IN ('Queued', 'Running')")
+    fun observeActiveCount(): Flow<Int>
+
     @Query("SELECT * FROM downloads WHERE id = :id")
     suspend fun get(id: String): DownloadTask?
 
@@ -18,6 +21,17 @@ interface DownloadDao {
 
     @Insert
     suspend fun insert(task: DownloadTask)
+
+    @Query(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM downloads
+            WHERE sourceUrl = :sourceUrl AND formatPreset = :format
+              AND state IN ('Queued', 'Running', 'Paused')
+        )
+        """,
+    )
+    suspend fun hasActive(sourceUrl: String, format: DownloadFormatPreset): Boolean
 
     @Query(
         """
@@ -90,7 +104,7 @@ interface DownloadDao {
         UPDATE downloads
         SET state = 'Failed', etaSeconds = NULL, errorMessage = :message,
             updatedAt = :updatedAt
-        WHERE id = :id AND state IN ('Queued', 'Running')
+        WHERE id = :id AND state = 'Running'
         """,
     )
     suspend fun markFailed(id: String, message: String, updatedAt: Long): Int
@@ -99,12 +113,21 @@ interface DownloadDao {
         """
         UPDATE downloads
         SET state = 'Queued', etaSeconds = NULL,
-            progress = CASE WHEN state = 'Paused' AND formatPreset != 'ImageOriginal' THEN progress ELSE 0 END,
+            progress = CASE WHEN state = 'Paused' AND NOT :restart THEN progress ELSE 0 END,
             errorMessage = NULL, updatedAt = :updatedAt
         WHERE id = :id AND state IN ('Paused', 'Failed', 'Cancelled')
         """,
     )
-    suspend fun markQueued(id: String, updatedAt: Long): Int
+    suspend fun markQueued(id: String, updatedAt: Long, restart: Boolean): Int
+
+    @Query(
+        """
+        UPDATE downloads SET state = 'Queued', etaSeconds = NULL, updatedAt = :updatedAt,
+            progress = CASE WHEN :restart THEN 0 ELSE progress END
+        WHERE id = :id AND state = 'Running'
+        """,
+    )
+    suspend fun requeueInterrupted(id: String, updatedAt: Long, restart: Boolean): Int
 
     @Query(
         """
@@ -119,7 +142,7 @@ interface DownloadDao {
         """
         UPDATE downloads
         SET state = 'Cancelled', etaSeconds = NULL, updatedAt = :updatedAt
-        WHERE id = :id AND state NOT IN ('Completed', 'Cancelled')
+        WHERE id = :id AND state IN ('Queued', 'Running', 'Paused')
         """,
     )
     suspend fun markCancelled(id: String, updatedAt: Long): Int

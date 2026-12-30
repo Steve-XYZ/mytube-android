@@ -90,6 +90,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
@@ -108,9 +109,15 @@ import com.mytube.android.R
 import com.mytube.android.data.download.DownloadFormatPreset
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadTask
+import com.mytube.android.download.DownloadSource
+import com.mytube.android.download.isOriginalFile
+import com.mytube.android.download.permitsRetry
+import com.mytube.android.download.LegacyRestriction
 import com.mytube.android.ui.components.CompletedMediaRow
 import com.mytube.android.ui.components.EmptyStateCard
 import com.mytube.android.ui.components.ItemActions
+
+private data class QuickAddRequest(val url: String, val format: DownloadFormatPreset, val shareId: Long?)
 
 @Composable
 fun DownloadsRoute(
@@ -123,19 +130,19 @@ fun DownloadsRoute(
     onShare: (DownloadTask) -> Unit,
     onOpenSource: (String) -> Unit,
     onUndo: (String, () -> Unit) -> Unit,
+    resume: (String) -> Unit,
     reselected: Flow<*>,
     offersCopiedLinks: Boolean = false,
 ) {
     val cancelled = stringResource(R.string.notice_cancelled)
     val storageDenied = stringResource(R.string.notice_storage_denied)
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val requestDownload = downloadPermissionGate<Pair<String, DownloadFormatPreset>>(
+    val requestDownload = downloadPermissionGate<QuickAddRequest>(
         onDenied = { onMessage(storageDenied) },
     ) { request, notificationsDisabled ->
-        viewModel.enqueue(request.first, request.second)
+        viewModel.enqueue(request.url, request.format, request.shareId)
         if (notificationsDisabled) onMessage("Progress notifications are disabled.")
     }
-
     LaunchedEffect(viewModel) {
         viewModel.messages.collect(onMessage)
     }
@@ -149,10 +156,10 @@ fun DownloadsRoute(
             viewModel.updateSourceUrl(it)
         },
         onFormatSelected = viewModel::selectFormat,
-        onEnqueue = { requestDownload(uiState.sourceUrl to uiState.formatPreset) },
+        onEnqueue = { requestDownload(QuickAddRequest(uiState.sourceUrl, uiState.formatPreset, uiState.sharedRequestId)) },
         onPause = viewModel::pause,
-        onResume = viewModel::resume,
-        onCancel = { id -> viewModel.cancel(id) { onUndo(cancelled) { viewModel.resume(id) } } },
+        onResume = resume,
+        onCancel = { id -> viewModel.cancel(id) { onUndo(cancelled) { resume(id) } } },
         onDelete = viewModel::delete,
         onOpen = onOpen,
         onShare = onShare,
@@ -192,7 +199,9 @@ fun DownloadsScreen(
     LaunchedEffect(sharedRequestId, uiState.pasted) {
         if (sharedRequestId != null || uiState.pasted) {
             filter = DownloadFilter.All
-            listState.scrollToItem(0)
+            // A Share can create this route while the parent is still measuring it.
+            // Request the next layout instead of forcing a nested measurement.
+            listState.requestScrollToItem(0)
             keyboard?.hide()
             // Clearing focus in keyboard mode can refocus the first field immediately.
             if (editingUrl) focusManager.moveFocus(FocusDirection.Next)
@@ -254,6 +263,7 @@ fun DownloadsScreen(
                         body = stringResource(
                             when {
                                 filter == DownloadFilter.Completed -> R.string.downloads_completed_hint
+                                uiState.unsupported != null -> R.string.downloads_replace_link
                                 uiState.sourceUrl.isBlank() ->
                                     if (offersCopiedLinks) R.string.downloads_copy_tip else R.string.downloads_empty_body
                                 else -> R.string.downloads_ready_body
@@ -384,7 +394,7 @@ private fun QuickAdd(
     val shape = RoundedCornerShape(12.dp)
     val input = remember { FocusRequester() }
     val format = remember { FocusRequester() }
-    var needsLink by remember(uiState.sourceUrl) { mutableStateOf(false) }
+    var validationError by remember(uiState.sourceUrl, uiState.sharedRequestId) { mutableStateOf<Int?>(null) }
     val highlighted = colors.onSurface.copy(alpha = 0.07f).compositeOver(colors.surface)
     val compact = LocalDensity.current.fontScale > 1.2f
     // With a queue on screen the form is one line until there is a link to download.
@@ -414,13 +424,14 @@ private fun QuickAdd(
             lineHeight = 20.sp,
             fontWeight = FontWeight.SemiBold,
         )
+        val inputError = (error ?: validationError)?.let { stringResource(it) } ?: uiState.unsupported
         UrlInput(uiState, onSourceUrlChanged, onPaste, {
             if (it) editing = true
             onFocusChanged(it)
-        }, error != null || needsLink, input, format)
-        if (needsLink && error == null) {
+        }, inputError, input, format)
+        if (inputError != null && error == null) {
             Text(
-                stringResource(R.string.downloads_missing_link),
+                inputError,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = colors.error, style = MaterialTheme.typography.bodySmall,
             )
@@ -431,7 +442,27 @@ private fun QuickAdd(
             exit = shrinkVertically(tween(Motion.Exit)) + fadeOut(tween(Motion.Quick)),
         ) {
             Column {
-                FormatPicker(uiState.formatPreset, onFormatSelected, format)
+                if (uiState.unsupported != null) return@Column
+                val direct = uiState.direct
+                if (direct == null) {
+                    FormatPicker(uiState.formatPreset, onFormatSelected, format)
+                } else {
+                    val audio = direct.preset.audioOnly
+                    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp).semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    }) {
+                        Text(
+                            stringResource(if (audio) R.string.direct_audio else R.string.direct_image,
+                                direct.extension.uppercase()),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Text(
+                            stringResource(R.string.direct_limits, stringResource(R.string.direct_destination),
+                                if (audio) 512 else 50),
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (error != null || uiState.duplicate) {
                     Text(
                         text = stringResource(error ?: R.string.duplicate_download),
@@ -445,8 +476,10 @@ private fun QuickAdd(
                     AddDownloadButton(
                         submitting = uiState.isSubmitting,
                         onEnqueue = {
-                            if (uiState.sourceUrl.isBlank()) {
-                                needsLink = true
+                            // Validate locally before asking Android for storage or notification access.
+                            if (DownloadSource.normalize(uiState.sourceUrl) == null) {
+                                validationError = if (uiState.sourceUrl.isBlank()) R.string.downloads_missing_link
+                                    else R.string.downloads_invalid_link
                                 input.requestFocus()
                             } else {
                                 onEnqueue()
@@ -465,7 +498,7 @@ private fun UrlInput(
     onSourceUrlChanged: (String) -> Unit,
     onPaste: () -> Unit,
     onFocusChanged: (Boolean) -> Unit,
-    isError: Boolean,
+    inputError: String?,
     input: FocusRequester,
     format: FocusRequester,
 ) {
@@ -475,7 +508,7 @@ private fun UrlInput(
     val label = stringResource(R.string.downloads_url_label)
     var focused by remember { mutableStateOf(false) }
     val outline = when {
-        isError -> colors.error
+        inputError != null -> colors.error
         focused -> colors.primary
         else -> colors.onSurface.copy(alpha = 0.24f)
     }
@@ -501,7 +534,7 @@ private fun UrlInput(
                     keyboard?.hide()
                     // Next can wrap back to the only editable field on a touch device.
                     // Give the existing selector focus without opening it or submitting.
-                    if (!format.requestFocus()) {
+                    if (uiState.direct != null || uiState.unsupported != null || uiState.sourceUrl.isBlank() || !format.requestFocus()) {
                         focusManager.clearFocus(force = true)
                     }
                 }),
@@ -510,7 +543,10 @@ private fun UrlInput(
                         focused = it.isFocused
                         onFocusChanged(it.isFocused)
                     }
-                    .semantics { contentDescription = label },
+                    .semantics {
+                        contentDescription = label
+                        if (inputError != null) error(inputError)
+                    },
                 decorationBox = { field ->
                     Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = Alignment.CenterStart) {
                         if (uiState.sourceUrl.isEmpty()) {
@@ -661,8 +697,12 @@ private fun DownloadCard(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
+        // Swap direct-file actions together with their state. Don't remeasure the
+        // card on every animation frame when the progress bar disappears.
+        val original = remember(task.sourceUrl, task.formatPreset) { task.isOriginalFile() }
         Column(
-            modifier = Modifier.fillMaxWidth().animateContentSize(tween(Motion.Standard))
+            modifier = Modifier.fillMaxWidth()
+                .then(if (original) Modifier else Modifier.animateContentSize(tween(Motion.Standard)))
                 .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -674,10 +714,10 @@ private fun DownloadCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
-            DownloadStatus(task)
+            DownloadStatus(task, original)
             task.errorMessage?.let { message ->
                 Text(
-                    text = message,
+                    text = if (message == LegacyRestriction) stringResource(R.string.downloads_legacy_access) else message,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -693,8 +733,12 @@ private fun DownloadCard(
             }
             val action = when (task.state) {
                 DownloadState.Running, DownloadState.Queued -> R.string.downloads_pause to onPause
-                DownloadState.Paused -> R.string.downloads_resume to onResume
-                DownloadState.Failed, DownloadState.Cancelled -> R.string.downloads_retry to onResume
+                DownloadState.Paused -> {
+                    val label = if (original) R.string.direct_restart else R.string.downloads_resume
+                    label to onResume
+                }
+                DownloadState.Failed -> if (permitsRetry(task.errorMessage)) R.string.downloads_retry to onResume else null
+                DownloadState.Cancelled -> R.string.downloads_retry to onResume
                 DownloadState.Completed -> null
             }
             Spacer(Modifier.height(4.dp))
@@ -715,15 +759,18 @@ private fun DownloadCard(
 }
 
 @Composable
-private fun DownloadStatus(task: DownloadTask) {
-    val fraction by animateFloatAsState(task.progress / 100f, tween(500), label = "download progress")
+private fun DownloadStatus(task: DownloadTask, original: Boolean) {
+    val fraction = animateFloatAsState(task.progress / 100f, tween(if (original) 100 else 500), label = "download progress")
     val status = when (task.state) {
         DownloadState.Queued -> stringResource(R.string.downloads_queued)
-        DownloadState.Paused -> stringResource(R.string.downloads_paused)
+        DownloadState.Paused -> stringResource(if (original) R.string.direct_paused else R.string.downloads_paused)
         DownloadState.Completed -> stringResource(R.string.downloads_completed)
         DownloadState.Failed -> stringResource(R.string.downloads_failed)
         DownloadState.Cancelled -> stringResource(R.string.downloads_cancelled)
         DownloadState.Running -> when {
+            original && task.progress == 0 && task.etaSeconds != null -> stringResource(R.string.direct_reconnecting)
+            original && task.progress <= 0 -> stringResource(R.string.direct_receiving)
+            original && task.progress >= 100 -> stringResource(R.string.direct_saving)
             task.progress <= 0 -> stringResource(R.string.downloads_preparing)
             task.etaSeconds != null -> stringResource(
                 R.string.downloads_progress_eta,
@@ -762,7 +809,7 @@ private fun DownloadStatus(task: DownloadTask) {
             LinearProgressIndicator(modifier = bar)
         } else {
             LinearProgressIndicator(
-                progress = { fraction },
+                progress = { fraction.value },
                 modifier = bar,
             )
         }

@@ -59,3 +59,14 @@
 -keep class androidx.compose.foundation.layout.SizeKt { public *; }
 -keep class androidx.compose.foundation.layout.BoxKt { public *; }
 -keep class androidx.activity.compose.LocalActivityResultRegistryOwner { public *; }
+
+# Instrumented history and migration tests call the repositories and Room builders directly.
+-keep class com.mytube.android.data.browser.RoomBrowserRepository { public *; }
+-keep interface com.mytube.android.data.browser.BrowserRepository { *; }
+-keep class com.mytube.android.data.browser.AppDatabase** { *; }
+-keep class androidx.room.RoomDatabase$Builder { public *; }
+
+# The offline picker fixtures use these constructors and composables directly.
+-keep class com.mytube.android.ui.browser.PageImageGalleryKt { public *; }
+-keep class com.mytube.android.ui.browser.ImageGalleryUiState { public *; }
+-keep class com.mytube.android.ui.browser.DetectedPageImage { public *; }

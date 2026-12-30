@@ -11,6 +11,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -19,6 +21,21 @@ class AppViewModelTest {
 
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun `a late acknowledgement cannot lose a second share of the same URL`() {
+        val model = AppViewModel(FakeSettingsRepository())
+        val url = "https://sample.invalid/share.mp4"
+        model.offerShare(url)
+        val first = checkNotNull(model.pendingShare.value)
+        model.offerShare(url)
+        model.consumeShare(first.id)
+        val second = checkNotNull(model.pendingShare.value)
+        assertEquals(url, second.url)
+        assertTrue(second.id > first.id)
+        model.consumeShare(second.id)
+        assertNull(model.pendingShare.value)
+    }
 
     @Test
     fun `settings changes are reflected in ui state`() = runTest {

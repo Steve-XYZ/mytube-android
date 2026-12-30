@@ -1,8 +1,7 @@
 package com.mytube.android
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -22,7 +21,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -44,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -54,7 +53,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mytube.android.navigation.AppDestination
@@ -88,30 +86,23 @@ internal fun MyTubeNavigationBar(
                 fontSize = 12.sp, lineHeight = 17.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium,
             )
             val measurer = rememberTextMeasurer()
-            val widest = labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }
+            val widest = remember(measurer, labels, style) {
+                labels.maxOf { measurer.measure(it, style, softWrap = false).size.width }
+            }
             val labelSize = with(LocalDensity.current) {
                 val available = (maxWidth / labels.size - 6.dp).toPx()
                 val scale = (available / widest).coerceIn(0f, 1f)
                 (style.fontSize.toPx() * scale).toSp()
             }
-            val slot = maxWidth / labels.size
-            val position by animateDpAsState(
-                targetValue = slot * topLevelDestinations.indexOf(currentDestination) + (slot - 52.dp) / 2,
-                animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
-                label = "selected tab",
-            )
-            Box(
-                Modifier.offset { IntOffset(position.roundToPx(), 7.dp.roundToPx()) }.size(52.dp, 28.dp)
-                    .background(selectedPill, CircleShape).border(1.dp, accent, CircleShape),
-            )
             Row(Modifier.fillMaxWidth().selectableGroup()) {
                 topLevelDestinations.forEachIndexed { index, destination ->
                     val active = currentDestination == destination
-                    val iconTint by animateColorAsState(
-                        if (active) Color.White else colors.onSurfaceVariant, tween(Motion.Standard), label = "icon",
-                    )
-                    val labelTint by animateColorAsState(
-                        if (active) accent else colors.onSurfaceVariant, tween(Motion.Standard), label = "label",
+                    val iconTint = if (active) Color.White else colors.onSurfaceVariant
+                    val labelTint = if (active) accent else colors.onSurfaceVariant
+                    // Change contrast and selection atomically, including in light mode.
+                    // Only the selected pill's graphics layer reads the animation.
+                    val pillScale = animateFloatAsState(
+                        if (active) 1f else 0.88f, tween(Motion.Quick), label = "selected tab",
                     )
                     val busy = if (destination == DownloadsDestination) activeDownloads else 0
                     val busyLabel = if (busy > 0) pluralStringResource(R.plurals.nav_active_downloads, busy, busy) else null
@@ -132,6 +123,14 @@ internal fun MyTubeNavigationBar(
                             Modifier.size(52.dp, 28.dp).indication(touch, ripple(bounded = false, radius = 30.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
+                            if (active) {
+                                Box(
+                                    Modifier.matchParentSize().graphicsLayer {
+                                        scaleX = pillScale.value
+                                        scaleY = pillScale.value
+                                    }.background(selectedPill, CircleShape).border(1.dp, accent, CircleShape),
+                                )
+                            }
                             Icon(
                                 imageVector = destination.icon,
                                 contentDescription = null,

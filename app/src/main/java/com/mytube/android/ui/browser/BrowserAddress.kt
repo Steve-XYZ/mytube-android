@@ -1,6 +1,5 @@
 package com.mytube.android.ui.browser
 
-import java.net.URI
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
@@ -27,12 +26,7 @@ object BrowserAddress {
         return candidate.takeIf(::isSafeWebUrl)
     }
 
-    fun isSafeWebUrl(value: String): Boolean = runCatching {
-        val uri = URI(value)
-        uri.scheme.equals("https", ignoreCase = true) &&
-            !uri.host.isNullOrBlank() &&
-            uri.userInfo == null
-    }.getOrDefault(false)
+    fun isSafeWebUrl(value: String): Boolean = pageOrigin(value) != null
 
     private fun looksLikeHost(value: String): Boolean =
         value.contains('.') && !value.any(Char::isWhitespace)

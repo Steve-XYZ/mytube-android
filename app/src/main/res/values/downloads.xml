@@ -17,4 +17,6 @@
     <string name="downloads_completed">Completed</string>
     <string name="downloads_failed">Failed</string>
     <string name="downloads_cancelled">Cancelled</string>
+    <string name="downloads_legacy_access">An earlier version couldn’t verify access. Check the original link and only save files you have permission to download.</string>
+    <string name="direct_reconnecting">Connection interrupted · Retrying once…</string>
 </resources>

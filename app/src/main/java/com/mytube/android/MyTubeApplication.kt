@@ -4,11 +4,13 @@ import android.app.Application
 import androidx.work.Configuration
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class MyTubeApplication : Application(), Configuration.Provider {
+    internal val recoveryReady = CompletableDeferred<Unit>()
     val container by lazy { AppContainer(this) }
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -22,7 +24,12 @@ class MyTubeApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
         applicationScope.launch {
-            container.downloadCoordinator.restoreQueued()
+            try {
+                container.publications.recoverAll()
+            } finally {
+                recoveryReady.complete(Unit)
+                container.downloadCoordinator.restoreQueued()
+            }
         }
     }
 

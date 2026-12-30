@@ -1,6 +1,7 @@
 package com.mytube.android
 
 import android.content.Context
+import com.mytube.android.download.PublicationJournal
 import androidx.room.Room
 import com.mytube.android.data.browser.AppDatabase
 import com.mytube.android.data.browser.BrowserRepository
@@ -12,6 +13,7 @@ import com.mytube.android.data.download.RoomDownloadRepository
 import com.mytube.android.download.DownloadCoordinator
 import com.mytube.android.download.MediaStorePublisher
 import com.mytube.android.download.YoutubeDlEngine
+import com.mytube.android.download.VideoDownloadEngine
 import com.mytube.android.download.ImageDownloadEngine
 
 class AppContainer(context: Context) {
@@ -33,11 +35,13 @@ class AppContainer(context: Context) {
     val downloadRepository: DownloadRepository =
         RoomDownloadRepository(database, database.downloadDao())
 
-    val youtubeDlEngine by lazy { YoutubeDlEngine(context) }
+    val youtubeDlEngine: VideoDownloadEngine by lazy { YoutubeDlEngine(context) }
 
     val imageDownloadEngine by lazy { ImageDownloadEngine() }
 
     val mediaStorePublisher by lazy { MediaStorePublisher(context) }
+
+    internal val publications by lazy { PublicationJournal(context, mediaStorePublisher, downloadRepository) }
 
     val downloadCoordinator by lazy {
         DownloadCoordinator(

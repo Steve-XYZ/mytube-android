@@ -16,8 +16,9 @@ import androidx.work.workDataOf
 import com.mytube.android.MainActivity
 import com.mytube.android.MyTubeApplication
 import com.mytube.android.R
-import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.DownloadFormatPreset
+import com.mytube.android.data.download.DownloadState
+import com.mytube.android.data.download.DownloadTask
 import com.mytube.android.data.download.isTerminal
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
@@ -28,7 +29,10 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -40,12 +44,15 @@ class DownloadWorker(
     private val repository = application.container.downloadRepository
     private val engine = application.container.youtubeDlEngine
     private val imageEngine = application.container.imageDownloadEngine
-    private val publisher = application.container.mediaStorePublisher
+    private val publications = application.container.publications
     private var activeDownloadId: String? = null
 
-    override suspend fun doWork(): Result = coroutineScope {
-        val downloadId = inputData.getString(DownloadIdKey)
-            ?: return@coroutineScope Result.failure()
+    override suspend fun doWork(): Result {
+        val downloadId = inputData.getString(DownloadIdKey) ?: return Result.failure()
+        return DownloadAttempts.run(downloadId) { runAttempt(downloadId) }
+    }
+
+    private suspend fun runAttempt(downloadId: String): Result = coroutineScope {
         activeDownloadId = downloadId
         val task = repository.get(downloadId)
             ?: return@coroutineScope Result.failure()
@@ -62,12 +69,66 @@ class DownloadWorker(
                 Result.success()
             }
         }
-        setForeground(createForegroundInfo(task.title, 0, null))
-
         val outputDirectory = partialDownload(applicationContext, downloadId)
+        var stage = DownloadStage.SAVE
+        var failed = false
+        try {
+            if (publications.recover(downloadId)) return@coroutineScope Result.success()
+            stage = DownloadStage.START
+            val downloaded = transfer(task, outputDirectory) { stage = it }
+            stage = DownloadStage.SAVE
+            val completed = publications.save(downloadId, downloaded.file, task.fileName)
+            if (completed) {
+                val title = repository.get(downloadId)?.title ?: task.title
+                FinishedNotifier.saved(applicationContext, downloadId, title)
+            }
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            engine.cancel(downloadId)
+            throw cancelled
+        } catch (cancelled: YoutubeDL.CanceledException) {
+            currentCoroutineContext().ensureActive()
+            failed = repository.fail(downloadId, "The download was interrupted.")
+            Result.success()
+        } catch (error: Throwable) {
+            currentCoroutineContext().ensureActive()
+            failed = repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset, stage))
+            if (failed) {
+                FinishedNotifier.failed(applicationContext, downloadId, repository.get(downloadId)?.title ?: task.title)
+            }
+            Result.failure()
+        } finally {
+            // Only resumable media can use partial data. A direct file always restarts,
+            // including when paused after verification but before publication.
+            val stopped = !currentCoroutineContext().isActive
+            withContext(NonCancellable + Dispatchers.IO) {
+                // WorkManager reschedules constraint stops. A stop must not overwrite
+                // an explicit pause, cancellation, published file or denied request.
+                if (stopped) repository.requeueInterrupted(downloadId)
+                // A quick Retry may have changed Failed to Queued before this cleanup.
+                if (failed || task.isOriginalFile() || repository.get(downloadId)?.state?.isTerminal != false) {
+                    outputDirectory.deleteRecursively()
+                }
+            }
+            activeDownloadId = null
+        }
+    }
+
+    // Keep both foreground startup and progress inside the worker's failure handler.
+    // This scope drains the last update before publication and propagates child failures.
+    private suspend fun transfer(
+        task: DownloadTask,
+        outputDirectory: File,
+        stage: (DownloadStage) -> Unit,
+    ): DownloadedMedia = coroutineScope {
+        val downloadId = task.id
+        // Existing queue rows may predate the account URL filter.
+        if (!DownloadSource.isSafe(task.sourceUrl)) throw InvalidDownloadSource()
+        val originalFile = task.isOriginalFile()
+        requireDownloadForeground { setForeground(createForegroundInfo(task.title, 0, null, originalFile)) }
         val progressUpdates = Channel<ProgressUpdate>(Channel.CONFLATED)
         val lastProgress = AtomicInteger(-1)
-        val progressJob = launch {
+        launch {
             for (update in progressUpdates) {
                 repository.updateProgress(downloadId, update.progress, update.etaSeconds)
                 setProgress(
@@ -76,83 +137,68 @@ class DownloadWorker(
                         EtaSecondsKey to (update.etaSeconds ?: -1L),
                     ),
                 )
-                setForeground(
-                    createForegroundInfo(
-                        title = repository.get(downloadId)?.title ?: task.title,
-                        progress = update.progress,
-                        etaSeconds = update.etaSeconds,
-                    ),
-                )
+                val title = repository.get(downloadId)?.title ?: task.title
+                requireDownloadForeground {
+                    setForeground(createForegroundInfo(title, update.progress, update.etaSeconds, originalFile))
+                }
             }
         }
 
         try {
             val onProgress: (Int, Long?) -> Unit = { progress, etaSeconds ->
-                if (lastProgress.getAndSet(progress) != progress) {
+                // Decide whether to show Saving once we know the verified length.
+                if ((!originalFile || progress < 100) && lastProgress.getAndSet(progress) != progress) {
                     progressUpdates.trySend(ProgressUpdate(progress, etaSeconds))
                 }
             }
-            val downloaded = if (task.formatPreset == DownloadFormatPreset.ImageOriginal) {
-                imageEngine.download(
-                    sourceUrl = task.sourceUrl,
-                    refererUrl = task.refererUrl,
-                    outputDirectory = outputDirectory,
-                    onMetadata = { title -> repository.updateTitle(downloadId, title) },
-                    onProgress = onProgress,
-                )
+            if (originalFile) {
+                stage(DownloadStage.FILE)
+                var receivedHeaders = false
+                val metadata: suspend (String) -> Unit = {
+                    receivedHeaders = true
+                    repository.updateTitle(downloadId, it)
+                }
+                suspend fun fetch() = if (task.formatPreset == DownloadFormatPreset.AudioMp3) {
+                    imageEngine.downloadMp3(task.sourceUrl, outputDirectory, metadata, onProgress)
+                } else {
+                    imageEngine.download(task.sourceUrl, outputDirectory, metadata, onProgress)
+                }
+                // Only standalone recognized file links. No page, gallery scan or
+                // extractor retries. After a 200 response even a partial body restarts manually.
+                val result = if (directFile(task.sourceUrl)?.preset == task.formatPreset && runAttemptCount == 0) {
+                    withDirectRetry(onBackoff = { wait ->
+                        lastProgress.set(-1)
+                        progressUpdates.send(ProgressUpdate(0, wait / 1000))
+                        delay(wait)
+                        currentCoroutineContext().ensureActive()
+                        if (repository.get(downloadId)?.state != DownloadState.Running) {
+                            throw CancellationException("Download stopped")
+                        }
+                        progressUpdates.send(ProgressUpdate(0, null))
+                    }, transfer = ::fetch, canRepeat = { !receivedHeaders })
+                } else fetch()
+                // Large files without Content-Length also need feedback during the copy.
+                // For a single small block, Room sets 100 atomically with the final URI.
+                if (needsSavingStatus(result.file.length(), lastProgress.get())) {
+                    progressUpdates.trySend(ProgressUpdate(100, null))
+                }
+                result
             } else {
+                stage(DownloadStage.INFO)
                 engine.download(
                     id = downloadId,
                     sourceUrl = task.sourceUrl,
                     formatPreset = task.formatPreset,
                     outputDirectory = outputDirectory,
-                    onMetadata = { title -> repository.updateTitle(downloadId, title) },
+                    onMetadata = { title ->
+                        repository.updateTitle(downloadId, title)
+                        stage(DownloadStage.FILE)
+                    },
                     onProgress = onProgress,
                 )
             }
-            progressUpdates.close()
-            progressJob.join()
-
-            val published = withContext(Dispatchers.IO) {
-                publisher.publish(downloaded.file, task.fileName)
-            }
-            val completed = repository.complete(
-                id = downloadId,
-                outputUri = published.uri.toString(),
-                outputMimeType = published.mimeType,
-                fileName = published.fileName,
-            )
-            if (completed) {
-                val title = repository.get(downloadId)?.title ?: task.title
-                FinishedNotifier.saved(applicationContext, downloadId, title)
-            } else {
-                publisher.delete(published.uri)
-            }
-            Result.success()
-        } catch (cancelled: CancellationException) {
-            engine.cancel(downloadId)
-            throw cancelled
-        } catch (cancelled: YoutubeDL.CanceledException) {
-            val state = repository.get(downloadId)?.state
-            if (state != DownloadState.Paused && state != DownloadState.Cancelled) {
-                repository.fail(downloadId, "The download was interrupted.")
-            }
-            Result.success()
-        } catch (error: Throwable) {
-            val state = repository.get(downloadId)?.state
-            if (state == DownloadState.Running || state == DownloadState.Queued) {
-                if (repository.fail(downloadId, downloadErrorMessage(error, task.formatPreset))) {
-                    FinishedNotifier.failed(applicationContext, downloadId, repository.get(downloadId)?.title ?: task.title)
-                }
-            }
-            Result.failure()
         } finally {
             progressUpdates.close()
-            progressJob.cancel()
-            // A paused or interrupted download continues from this file. Anything that ended does not need it.
-            val state = withContext(NonCancellable) { repository.get(downloadId)?.state }
-            if (state == null || state.isTerminal) outputDirectory.deleteRecursively()
-            activeDownloadId = null
         }
     }
 
@@ -160,6 +206,7 @@ class DownloadWorker(
         title: String,
         progress: Int,
         etaSeconds: Long?,
+        original: Boolean = false,
     ): ForegroundInfo {
         createNotificationChannel()
         val notificationId = NotificationIdBase +
@@ -175,6 +222,9 @@ class DownloadWorker(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val contentText = when {
+            progress >= 100 -> applicationContext.getString(R.string.direct_saving)
+            progress == 0 && original && etaSeconds != null -> applicationContext.getString(R.string.direct_reconnecting)
+            progress <= 0 && original -> applicationContext.getString(R.string.direct_receiving)
             progress <= 0 -> "Preparing download"
             etaSeconds != null -> applicationContext.getString(
                 R.string.downloads_progress_eta, progress, DateUtils.formatElapsedTime(etaSeconds),
@@ -238,40 +288,43 @@ class DownloadWorker(
     }
 }
 
+internal fun needsSavingStatus(verifiedBytes: Long, lastProgress: Int): Boolean =
+    verifiedBytes > 32 * 1024 || lastProgress > 0
+
 /** Where a download is kept until it is complete. */
 internal fun partialDownload(context: Context, id: String): File = File(context.cacheDir, "downloads/$id")
 
 private fun Int.absoluteValueMod(divisor: Int): Int =
     if (this == Int.MIN_VALUE) 0 else kotlin.math.abs(this) % divisor
 
-internal fun downloadErrorMessage(error: Throwable, preset: DownloadFormatPreset): String {
-    if (error is VideoHeightException) {
-        return if (error.height != null && error.height > error.limit) {
-            "This video is ${error.height}p, above your ${error.limit}p limit. Add it again with a higher limit or Best video."
-        } else {
-            "MyTube couldn't verify the video resolution. To save it without a limit, add it again with Best video."
-        }
+// A blocking MediaStore write may finish after WorkManager cancellation. Resolve ownership
+// before returning from IO, where cancellation could otherwise drop the newly created URI.
+internal suspend fun <T> publishAndRecord(
+    publish: () -> T,
+    record: suspend (T) -> Boolean,
+    discard: (T) -> Unit,
+): Boolean = withContext(Dispatchers.IO) {
+    val worker = currentCoroutineContext().job
+    withContext(NonCancellable) {
+        val newFile = publish()
+        // If the database throws, the commit outcome may be unknown. Leave
+        // the durable receipt intact so recovery can verify it before retrying.
+        val recorded = worker.isActive && record(newFile)
+        if (!recorded) discard(newFile)
+        recorded
     }
-    val message = error.message.orEmpty().lowercase()
-    return when {
-        "requested format is not available" in message && preset.maxHeight != null ->
-            "No video is available within your ${preset.maxHeight}p limit. Add the link again with Best video."
-        "requested format is not available" in message ->
-            "This format isn't available. Add the link again with a different format."
-        "no space left" in message || "enospc" in message ->
-            "There isn't enough storage. Free up space and retry."
-        "image is larger than 50 mb" in message -> "This image exceeds 50 MB. Choose a smaller image."
-        "not an image" in message -> "This link doesn't point to an image. Choose another image."
-        "http error 404" in message || "http 404" in message ->
-            "The file wasn't found. Open the page and copy a fresh link."
-        "http error 403" in message || "http 403" in message ->
-            "The site denied access. Open the page and check whether the link still works."
-        "private video" in message || "sign in" in message || "age-restricted" in message ->
-            "This media is restricted. Try a publicly accessible link."
-        "network" in message || "connection" in message || "resolve" in message ||
-            "timed out" in message || error is java.net.UnknownHostException ->
-            "Check your internet connection and retry."
-        "unsupported url" in message -> "This link isn't supported. Try the original media page."
-        else -> "Download failed. Check that the link opens in Browser, then retry."
+}
+
+internal class InvalidDownloadSource : Exception()
+internal class DownloadForegroundException : Exception()
+
+internal suspend fun requireDownloadForeground(start: suspend () -> Unit) {
+    try {
+        start()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        // Do not pass system exception text or notification details to the UI.
+        throw DownloadForegroundException()
     }
 }

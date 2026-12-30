@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_invalid_link">No link found. Share a web address or paste it in Downloads.</string>
+    <string name="media_unavailable">Can’t read this file. It may have been moved or deleted.</string>
+    <string name="library_see_section">See all %1$s</string>
+</resources>

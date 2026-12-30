@@ -21,6 +21,50 @@ class BrowserViewModelTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     @Test
+    fun `account entry needs consent and leaves no address tab history or bookmark`() = runTest {
+        val repository = FakeBrowserRepository()
+        val vm = createViewModel(repository)
+        val auth = "https://accounts.google.com/ServiceLogin?continue=fixture"
+        vm.updateAddress(auth)
+        assertTrue(vm.requestNavigation())
+        val state = vm.uiState.value
+        assertEquals(GOOGLE_ORIGIN, state.signInOrigin)
+        assertNull(state.navigationRequest)
+        assertNull(state.activeTab.url)
+        assertEquals("", state.address)
+        vm.dismissSignIn()
+
+        val callback = "https://site.example/callback?code=fixture&state=fixture"
+        vm.onPageStarted(1, callback)
+        vm.onPageStateChanged(1, callback, "Redirect", 90, false, false)
+        vm.onPageFinished(1, callback, "Redirect", saveHistory = true)
+        vm.toggleBookmark()
+        assertEquals(BrowserUiState(), vm.uiState.value)
+        assertTrue(repository.history.value.isEmpty())
+    }
+
+    @Test
+    fun `redirects leave the active page intact and background tabs cannot prompt`() = runTest {
+        val vm = createViewModel()
+        val page = "https://m.youtube.com/watch?v=fixture"
+        vm.onPageStarted(1, page)
+        vm.requestSignIn(1, YOUTUBE_ORIGIN)
+        assertEquals(YOUTUBE_ORIGIN, vm.uiState.value.signInOrigin)
+        assertTrue(!vm.uiState.value.activeTab.isLoading)
+        vm.dismissSignIn()
+        assertEquals(page, vm.uiState.value.address)
+        vm.requestSignIn(1, "https://example.com/login?code=fixture")
+        assertNull(vm.uiState.value.signInOrigin)
+        vm.addTab()
+        vm.requestSignIn(1, GOOGLE_ORIGIN)
+        assertNull(vm.uiState.value.signInOrigin)
+        vm.selectTab(1)
+        vm.showHome()
+        vm.requestSignIn(1, GOOGLE_ORIGIN)
+        assertNull(vm.uiState.value.signInOrigin)
+    }
+
+    @Test
     fun `navigation request targets active tab with normalized url`() = runTest {
         val viewModel = createViewModel()
 
@@ -52,6 +96,22 @@ class BrowserViewModelTest {
         viewModel.closeTab(1L)
         assertEquals(1, viewModel.uiState.value.tabs.size)
         assertEquals(3L, viewModel.uiState.value.activeTabId)
+    }
+
+    @Test
+    fun `late progress cannot turn Try again into Stop before a new navigation starts`() = runTest {
+        val vm = createViewModel()
+        val url = "https://offline.invalid/fixture"
+        vm.onPageStarted(1, url)
+        vm.onPageError(1, "Unavailable")
+        vm.onPageStateChanged(1, url, null, 50, true, false)
+        val failed = vm.uiState.value.activeTab
+        assertEquals("Unavailable", failed.errorMessage)
+        assertTrue(!failed.isLoading)
+        assertTrue(failed.canGoBack)
+        vm.onPageStarted(1, url)
+        assertNull(vm.uiState.value.activeTab.errorMessage)
+        assertTrue(vm.uiState.value.activeTab.isLoading)
     }
 
     @Test
@@ -145,10 +205,16 @@ class BrowserViewModelTest {
         viewModel.startImageScan()
         val second = viewModel.uiState.value.imageGallery.session
 
-        viewModel.onImageQueued(first, null)
+        val url = "https://cdn.example.invalid/picture.png"
+        viewModel.onImageQueued(first, null, url)
         assertEquals(0, viewModel.uiState.value.imageGallery.added)
-        viewModel.onImageQueued(second, null)
+        viewModel.onImageQueued(second, "Unavailable", url)
+        assertTrue(viewModel.uiState.value.imageGallery.queuedImages.isEmpty())
+        viewModel.onImageQueued(second, null, url)
         assertEquals(1, viewModel.uiState.value.imageGallery.added)
+        assertEquals(setOf(url), viewModel.uiState.value.imageGallery.queuedImages)
+        viewModel.dismissImageGallery()
+        assertTrue(viewModel.uiState.value.imageGallery.queuedImages.isEmpty())
     }
 
     @Test
@@ -271,5 +337,25 @@ class BrowserViewModelTest {
             viewModel.uiState.collect()
         }
         return viewModel
+    }
+
+    @Test fun `gallery permission cannot authorize another selection page or session`() = runTest {
+        val vm = createViewModel()
+        val page = "https://fixture.invalid/mine"
+        val picture = DetectedPageImage("$page/tile.png", "Sample", 100, 80)
+        vm.onPageStarted(1, page)
+        vm.startImageScan()
+        val session = vm.uiState.value.imageGallery.session
+        vm.completeImageScan(1, page, Result.success(listOf(picture)))
+        assertTrue(vm.canQueueImage(session, picture.url))
+        assertTrue(!vm.canQueueImage(session, "$page/other.png"))
+        vm.dismissImageGallery()
+        assertTrue(!vm.canQueueImage(session, picture.url))
+        vm.startImageScan()
+        vm.completeImageScan(1, page, Result.success(listOf(picture)))
+        assertTrue(!vm.canQueueImage(session, picture.url))
+        val current = vm.uiState.value.imageGallery.session
+        vm.onPageStarted(1, "$page/next")
+        assertTrue(!vm.canQueueImage(current, picture.url))
     }
 }

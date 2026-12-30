@@ -2,6 +2,8 @@ package com.mytube.android.download
 
 import com.mytube.android.data.download.DownloadFormatPreset
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -74,6 +76,20 @@ class YoutubeDlRequestTest {
         assertTrue(command.contains("--audio-format"))
         assertTrue(command.contains("mp3"))
         assertFalse(command.contains("--merge-output-format"))
+    }
+
+    @Test
+    fun `foreground denial is actionable without exposing system details and cancellation is preserved`() = runTest {
+        val failure = runCatching {
+            requireDownloadForeground { throw IllegalStateException("sensitive notification data") }
+        }.exceptionOrNull()
+        val message = downloadErrorMessage(requireNotNull(failure), DownloadFormatPreset.Video720p)
+        assertTrue(message.contains("Keep MyTube open"))
+        assertTrue(message.contains("Retry"))
+        assertFalse(message.contains("sensitive"))
+        val cancelled = CancellationException("Paused")
+        val caught = runCatching { requireDownloadForeground { throw cancelled } }.exceptionOrNull()
+        assertTrue(caught === cancelled)
     }
 
     @Test

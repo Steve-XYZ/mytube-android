@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.mytube.android.data.download.DownloadFormatPreset
@@ -55,6 +56,24 @@ class DownloadsScreenTest {
             .performClick()
 
         composeRule.runOnIdle { assertEquals(listOf(DownloadFormatPreset.BestVideo), submitted) }
+    }
+
+    @Test
+    fun oldAmbiguousFailureDoesNotPromiseRetryOrAssertARestriction() {
+        val old = DownloadTask(
+            id = "legacy", sourceUrl = sourceUrl, title = "Local video",
+            formatPreset = DownloadFormatPreset.Video1080p, state = DownloadState.Failed,
+            errorMessage = "This media is restricted. Try a publicly accessible link.",
+            createdAt = 1, updatedAt = 2,
+        )
+        state.value = state.value.copy(downloads = listOf(old))
+        showCompactScreen(theme = ThemeMode.Dark, height = 488)
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToKey(old.id)
+        composeRule.onNodeWithText("An earlier version", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Retry").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Remove Local video from queue")
+            .performScrollTo().assertIsDisplayed().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(old.id), deleted) }
     }
 
     @Test
@@ -126,7 +145,7 @@ class DownloadsScreenTest {
         )))
         showCompactScreen()
         composeRule.onNodeWithText("Add download").assertDoesNotExist()
-        composeRule.onNodeWithContentDescription("Media page URL").performClick()
+        composeRule.onNodeWithContentDescription("Page or file URL").performClick()
         composeRule.onNodeWithText("Add download").assertExists()
         composeRule.runOnIdle { state.value = state.value.copy(sourceUrl = sourceUrl) }
         composeRule.onNodeWithText("Add download").performScrollTo().performClick()
@@ -192,9 +211,23 @@ class DownloadsScreenTest {
         state.value = DownloadsUiState()
         showCompactScreen()
         composeRule.onNodeWithText("Add download").performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription("Media page URL").assertIsFocused()
+        composeRule.onNodeWithContentDescription("Page or file URL").assertIsFocused()
         composeRule.onNodeWithText("Enter or paste a link first.").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
+    }
+
+    @Test
+    fun invalidQuickAddRefocusesTheFieldBeforeAnyPermissionRequestAndCanBeCorrected() {
+        state.value = DownloadsUiState(sourceUrl = "not a link")
+        showCompactScreen(height = 488)
+        composeRule.onNodeWithText("Add download").performScrollTo().performClick()
+        composeRule.onNodeWithText("Enter a valid HTTPS media page.").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(0, submitted.size) }
+        composeRule.onNodeWithContentDescription("Page or file URL").assertIsFocused()
+            .performTextReplacement(sourceUrl)
+        composeRule.onNodeWithText("Enter a valid HTTPS media page.").assertDoesNotExist()
+        composeRule.onNodeWithText("Add download").performScrollTo().performClick()
+        composeRule.runOnIdle { assertEquals(listOf(DownloadFormatPreset.Video720p), submitted) }
     }
 
     @Test

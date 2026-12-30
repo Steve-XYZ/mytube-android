@@ -7,6 +7,7 @@ import android.os.Build
 import android.view.textclassifier.TextClassifier
 import com.mytube.android.download.DownloadSource
 import com.mytube.android.download.MediaUrlClassifier
+import kotlinx.coroutines.delay
 
 internal sealed interface PasteResult {
     class Link(val url: String) : PasteResult
@@ -47,18 +48,30 @@ internal class LinkClipboard(
     )
 
     // Only request metadata on return. Android cannot tell us the host or path without a paste.
-    fun hint(): LinkHint? {
-        if (Build.VERSION.SDK_INT < 31 || !focused()) return null
-        return try {
-            val info = description() ?: return null
-            if (info.sensitive() || !info.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
-                info.classificationStatus != ClipDescription.CLASSIFICATION_COMPLETE ||
-                info.getConfidenceScore(TextClassifier.TYPE_URL) < 0.8f
-            ) return null
-            LinkHint(info.timestamp).takeIf { it.isRecent(System.currentTimeMillis()) }
-        } catch (_: RuntimeException) {
-            null
+    suspend fun hint(): LinkHint? {
+        if (Build.VERSION.SDK_INT < 31) return null
+        // Most resumes need at most one metadata query. Only retry an unfinished Android
+        // classification of the same recent copy, never a denied, empty or sensitive clip.
+        var pending: LinkHint? = null
+        for (wait in listOf(0L, 250L, 750L)) {
+            delay(wait)
+            if (!focused()) return null
+            try {
+                val info = description() ?: return null
+                if (info.sensitive() || !info.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN)) return null
+                val hint = LinkHint(info.timestamp)
+                if (!hint.isRecent(System.currentTimeMillis()) || pending != null && hint != pending) return null
+                when (info.classificationStatus) {
+                    ClipDescription.CLASSIFICATION_NOT_COMPLETE -> pending = hint
+                    ClipDescription.CLASSIFICATION_COMPLETE ->
+                        return hint.takeIf { info.getConfidenceScore(TextClassifier.TYPE_URL) >= 0.8f }
+                    else -> return null
+                }
+            } catch (_: RuntimeException) {
+                return null
+            }
         }
+        return null
     }
 
     // Only called by a user gesture. Never coerce a URI, Intent or styled object via a provider.

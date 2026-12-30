@@ -1,0 +1,123 @@
+name: Paired Android measurements
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-pairs.yml'
+      - '.github/bench/**'
+      - 'app/src/androidTest/**/bench/**'
+permissions:
+  contents: read
+jobs:
+  compare:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    name: ${{ matrix.scenario }}
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [compare, direct-files]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Prepare one matched pair with the same disposable key and test APK
+        run: |
+          set -eu
+          if ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          builds="base head"
+          if [[ "$SCENARIO" == direct-files ]]; then builds="base previous before head"; fi
+          for build in $builds; do
+            rev=bda396bb1b6b19fd1f50e61769d9b91de148fae3
+            code=10
+            if [[ "$SCENARIO" == direct-files ]]; then
+              rev=bd2a0df08e51176934eddc992f7123315c097763
+              code=12
+              if [[ "$build" == previous ]]; then
+                rev=d641e5af8f98e7186b82dda71862cce9b62826bf
+                code=13
+              fi
+              if [[ "$build" == before ]]; then
+                rev=482f1645a52a7442e24eb49b9e2ef491ccd84d2c
+                code=14
+              fi
+              if [[ "$build" == head ]]; then code=15; fi
+            fi
+            if [[ "$build" == head ]]; then rev=HEAD; fi
+            dir="$RUNNER_TEMP/$build"
+            mkdir "$dir"
+            git archive "$rev" | tar -x -C "$dir"
+            (
+              cd "$dir"
+              # Match the non-debuggable, unshrunk Preview while retaining a disposable dev ID.
+              sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/;s/isShrinkResources = true/isShrinkResources = false\n            isDebuggable = false/' app/build.gradle.kts
+              if [[ "$build" == head ]]; then
+                mkdir -p app/src/androidTest/assets
+                ffmpeg -loglevel error -f lavfi -i testsrc2=size=240x136:rate=12 -t 12 -c:v libvpx -deadline realtime -b:v 100k app/src/androidTest/assets/local.webm
+                if [[ "$SCENARIO" == direct-files ]]; then
+                  ffmpeg -loglevel error -f lavfi -i testsrc=size=128x96 -frames:v 1 -threads 1 app/src/androidTest/assets/photo.png
+                  ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=3 -c:a libmp3lame app/src/androidTest/assets/tone.mp3
+                fi
+                ./gradlew -PreleaseNumber="$code" :app:assembleDebug :app:assembleDebugAndroidTest
+                cp app/build/outputs/apk/androidTest/debug/*.apk "$RUNNER_TEMP/tests.apk"
+              else
+                ./gradlew -PreleaseNumber="$code" :app:assembleDebug
+              fi
+              cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/$build.apk"
+              if [[ "$build" == head && "$SCENARIO" == compare ]]; then
+                ./gradlew -PreleaseNumber=12 :app:assembleDebug
+                cp app/build/outputs/apk/debug/*x86_64*.apk "$RUNNER_TEMP/upgrade.apk"
+              fi
+            )
+          done
+          # Match the browser job's resource isolation before running the emulator.
+          ./gradlew --stop
+          sha256sum "$RUNNER_TEMP"/*.apk
+      - name: Sample both builds on the same Android 14 software renderer
+        run: |
+          set -eu
+          tools="$(find -L "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          export PATH="$(dirname "$tools"):$ANDROID_HOME/platform-tools:$PATH"
+          image='system-images;android-34;google_apis;x86_64'
+          "$tools" emulator "$image" > "$RUNNER_TEMP/sdk.log"
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n pair -k "$image" -d pixel_5 -p "$ANDROID_AVD_HOME/pair.avd"
+          if [[ ! -f "$ANDROID_AVD_HOME/pair.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/pair.avd\ntarget=android-34\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/pair.ini"
+          fi
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @pair -no-window -gpu swiftshader -accel on -no-snapshot -no-audio -no-boot-anim -no-metrics > "$RUNNER_TEMP/emu.log" 2>&1 &
+          for i in {1..90}; do
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && adb shell pm path android | grep -q package; then
+              adb shell svc power stayon true
+              adb shell settings put system screen_off_timeout 1800000
+              adb shell input keyevent KEYCODE_WAKEUP
+              adb shell wm dismiss-keyguard
+              adb shell wm size
+              adb shell wm density
+              if [[ "$SCENARIO" == direct-files ]]; then
+                bash .github/bench/files.sh
+              else
+                python -u .github/bench/pairs.py
+              fi
+              exit 0
+            fi
+            sleep 3
+          done
+          tail -50 "$RUNNER_TEMP/emu.log"
+          exit 1

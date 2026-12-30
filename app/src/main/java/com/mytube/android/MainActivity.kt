@@ -12,19 +12,14 @@ import com.mytube.android.navigation.AppDestination
 import com.mytube.android.navigation.DownloadsDestination
 import com.mytube.android.navigation.LibraryDestination
 import com.mytube.android.ui.AppViewModel
-import com.mytube.android.share.SharedDownloadRequest
 import com.mytube.android.share.SharedMediaText
 import com.mytube.android.ui.browser.BrowserViewModel
 import com.mytube.android.ui.downloads.DownloadsViewModel
 import com.mytube.android.ui.library.LibraryViewModel
 import com.mytube.android.ui.theme.MyTubeTheme
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 
 class MainActivity : ComponentActivity() {
-    private val sharedDownloadRequest =
-        MutableStateFlow<SharedDownloadRequest?>(null)
-    private var nextSharedDownloadRequestId = 1L
     private val requestedDestination = MutableStateFlow<AppDestination?>(null)
 
     private val container: AppContainer
@@ -61,7 +56,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
-            val pendingShare by sharedDownloadRequest.collectAsStateWithLifecycle()
+            val pendingShare by appViewModel.pendingShare.collectAsStateWithLifecycle()
             val destination by requestedDestination.collectAsStateWithLifecycle()
 
             MyTubeTheme(themeMode = uiState.themeMode) {
@@ -80,7 +75,7 @@ class MainActivity : ComponentActivity() {
                     onDefaultDownloadFormatSelected =
                         appViewModel::setDefaultDownloadFormat,
                     sharedDownloadRequest = pendingShare,
-                    onSharedDownloadConsumed = ::consumeSharedDownloadRequest,
+                    onSharedDownloadConsumed = appViewModel::consumeShare,
                     requestedDestination = destination,
                     onDestinationConsumed = { requestedDestination.value = null },
                 )
@@ -90,13 +85,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        setIntent(intent)
+        // This is a one-shot event. Keep the original launch identity across
+        // pause/recreation and don't retain the sender's entire text or extras.
         acceptIntent(intent)
     }
 
     private fun acceptIntent(intent: Intent) {
         val destination = destinationFor(intent.action)
-        if (destination != null) requestedDestination.value = destination else acceptSharedIntent(intent)
+        if (destination != null) {
+            appViewModel.pendingShare.value?.let { appViewModel.consumeShare(it.id) }
+            requestedDestination.value = destination
+        } else {
+            acceptSharedIntent(intent)
+        }
     }
 
     private fun destinationFor(action: String?): AppDestination? = when (action) {
@@ -122,16 +123,8 @@ class MainActivity : ComponentActivity() {
             return
         }
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
-        sharedDownloadRequest.value = SharedDownloadRequest(
-            id = nextSharedDownloadRequestId++,
-            url = SharedMediaText.extractDownloadUrl(text),
-        )
-    }
-
-    private fun consumeSharedDownloadRequest(id: Long) {
-        sharedDownloadRequest.update { request ->
-            request?.takeUnless { it.id == id }
-        }
+        requestedDestination.value = null
+        appViewModel.offerShare(SharedMediaText.extractDownloadUrl(text))
     }
 
     companion object {

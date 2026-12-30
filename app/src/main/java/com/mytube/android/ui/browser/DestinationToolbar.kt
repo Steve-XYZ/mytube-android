@@ -285,6 +285,7 @@ internal fun DestinationToolbar(
                         }
                     }
                     if (point != null) CopyAction { collapse(); onCopy() }
+                    if (point != null) SiteBrowserAction(origin)
                     BookmarkAction(bookmarked, onBookmark)
                     if (onScan != null) GalleryAction { collapse(); onScan() }
                 }

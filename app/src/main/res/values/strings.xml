@@ -34,7 +34,7 @@
     <string name="downloads_title">Downloads</string>
     <string name="downloads_empty_body">Paste a media link above or share one from another app.</string>
     <string name="downloads_ready_body">Review the format, then tap Add download.</string>
-    <string name="downloads_url_label">Media page URL</string>
+    <string name="downloads_url_label">Page or file URL</string>
     <string name="downloads_add">Add download</string>
     <string name="downloads_adding">Adding…</string>
     <string name="action_cancel">Cancel</string>
@@ -66,7 +66,7 @@
     <string name="library_media_hint">Open a video in Browser and tap the red download button.</string>
     <string name="library_images_hint">Open a page in Browser and tap the pictures button to save its images.</string>
     <string name="library_no_bookmarks">No bookmarks yet</string>
-    <string name="library_bookmark_hint">Tap the star on any page to keep it here.</string>
+    <string name="library_bookmark_hint">Choose Add bookmark in the page controls to keep a page here.</string>
     <string name="library_no_history">No browsing history</string>
     <string name="library_history_hint">Pages you visit appear here. You can turn this off in Settings.</string>
     <plurals name="library_visits">
@@ -81,7 +81,6 @@
     <string name="theme_light">Light</string>
     <string name="theme_dark">Dark</string>
     <string name="settings_block_third_party_cookies">Block third-party cookies</string>
-    <string name="settings_block_third_party_cookies_summary">Reduces cross-site tracking. Some sign-in flows may need this disabled.</string>
     <string name="settings_save_history">Save browsing history</string>
     <string name="settings_save_history_summary">Keep visited pages in your private on-device library.</string>
     <string name="settings_detect_page_images">Show page image gallery</string>
@@ -117,4 +116,14 @@
     <string name="library_no_playlists">No saved playlists</string>
     <string name="library_playlist_hint">Bookmark a YouTube playlist in Browser to find it here. Downloads save individual items.</string>
     <string name="playlist_links">Saved playlist links</string>
+    <string name="downloads_replace_link">Clear this link and paste a supported file URL.</string>
+    <string name="direct_destination">Download/MyTube</string>
+    <string name="direct_audio">%1$s · Original audio</string>
+    <string name="direct_image">%1$s · Original image</string>
+    <string name="direct_limits">%1$s · %2$d MiB limit</string>
+    <string name="direct_mp3_hint">Original MP3 · 512 MiB limit</string>
+    <string name="direct_restart">Restart</string>
+    <string name="direct_paused">Paused · Restarts from the beginning</string>
+    <string name="direct_receiving">Downloading file…</string>
+    <string name="direct_saving">Saving file…</string>
 </resources>

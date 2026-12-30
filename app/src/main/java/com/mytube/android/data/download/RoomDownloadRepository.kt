@@ -2,6 +2,8 @@ package com.mytube.android.data.download
 
 import androidx.room.withTransaction
 import com.mytube.android.data.browser.AppDatabase
+import com.mytube.android.download.isOriginalFile
+import com.mytube.android.download.permitsRetry
 import com.mytube.android.download.isValidDownloadName
 import java.net.URI
 import java.util.UUID
@@ -14,6 +16,8 @@ class RoomDownloadRepository(
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) : DownloadRepository {
     override fun observeDownloads(): Flow<List<DownloadTask>> = dao.observeDownloads()
+
+    override fun observeActiveCount(): Flow<Int> = dao.observeActiveCount()
 
     override suspend fun get(id: String): DownloadTask? = dao.get(id)
 
@@ -40,7 +44,12 @@ class RoomDownloadRepository(
             createdAt = timestamp,
             updatedAt = timestamp,
         )
-        dao.insert(task)
+        // The visible list can lag behind another confirmation or a notification action.
+        // Check and insert atomically without changing the schema or completed history.
+        database.withTransaction {
+            if (dao.hasActive(sourceUrl, formatPreset)) throw DownloadAlreadyQueuedException()
+            dao.insert(task)
+        }
         return task
     }
 
@@ -79,11 +88,22 @@ class RoomDownloadRepository(
     override suspend fun fail(id: String, message: String): Boolean =
         dao.markFailed(id, message, now()) > 0
 
+    override suspend fun requeueInterrupted(id: String): Boolean = database.withTransaction {
+        val task = dao.get(id) ?: return@withTransaction false
+        dao.requeueInterrupted(id, now(), task.isOriginalFile()) > 0
+    }
+
     override suspend fun pause(id: String): Boolean =
         dao.markPaused(id, now()) > 0
 
-    override suspend fun resume(id: String): Boolean =
-        dao.markQueued(id, now()) > 0
+    override suspend fun resume(id: String): Boolean = database.withTransaction {
+        val task = dao.get(id) ?: return@withTransaction false
+        if (task.state == DownloadState.Failed && !permitsRetry(task.errorMessage)) return@withTransaction false
+        if ((task.state == DownloadState.Failed || task.state == DownloadState.Cancelled) &&
+            dao.hasActive(task.sourceUrl, task.formatPreset)
+        ) throw DownloadAlreadyQueuedException()
+        dao.markQueued(id, now(), task.isOriginalFile()) > 0
+    }
 
     override suspend fun cancel(id: String): Boolean =
         dao.markCancelled(id, now()) > 0
