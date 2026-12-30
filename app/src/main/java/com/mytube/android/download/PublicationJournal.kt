@@ -200,10 +200,14 @@ internal class PublicationJournal(
         val valid = stored != null && digest != null && store.matches(media.uri, digest) { job.ensureActive() }
         withContext(NonCancellable) {
             if (!valid) {
-                // Never remove or replace a visible file whose identity changed.
+                // Only remove a pending copy. A visible file can be a legacy
+                // partial or a user edit. Retire its receipt after recording the
+                // failure so an explicit retry can reserve a distinct filename.
                 if (stored?.pending == true) discard(id, media)
-                if (stored == null) journal.delete()
-                repository.fail(id, if (stored == null || stored.pending) InterruptedCopy else SaveUnavailable)
+                val visible = stored != null && !stored.pending
+                if (repository.fail(id, if (visible) UnverifiedVisible else InterruptedCopy)) {
+                    journal.delete()
+                }
             } else {
                 checkNotNull(stored)
                 val saved = if (stored.pending) finish(media) else stored.media
@@ -216,6 +220,7 @@ internal class PublicationJournal(
 
     companion object {
         const val InterruptedCopy = "The save was interrupted. Retry to download again. [SAVE/INCOMPLETE]"
+        const val UnverifiedVisible = "An unverified file was kept in Downloads. Retry to save a new copy. [SAVE/STORAGE]"
         const val SaveUnavailable = "Can’t verify the saved file. Check Downloads and storage access, then retry. [SAVE/STORAGE]"
     }
 }

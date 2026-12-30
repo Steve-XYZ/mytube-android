@@ -29,6 +29,99 @@ internal fun imageExtension(type: String?): String? = when (type) {
 
 internal data class CheckedPicture(val bitmap: Bitmap, val extension: String)
 
+// A Motion Photo can continue past the primary JPEG. Walk structural boundaries
+// so embedded thumbnails, comments and compressed data cannot fake a terminator.
+// The transfer size is already capped. Read once with constant memory and no
+// per-byte file operations, stopping at the end of the primary picture.
+private class PictureMarkers(private val file: RandomAccessFile) {
+    private val buffer = ByteArray(32 * 1024)
+    private var index = 0
+    private var limit = 0
+
+    private fun refill() {
+        limit = file.read(buffer)
+        if (limit <= 0) invalidPicture()
+        index = 0
+    }
+
+    private fun next(): Int {
+        if (index == limit) refill()
+        return buffer[index++].toInt() and 0xff
+    }
+
+    private fun skip(count: Int) {
+        if (count < 0) invalidPicture()
+        var left = count
+        while (left > limit - index) {
+            left -= limit - index
+            refill()
+        }
+        index += left
+    }
+
+    fun jpeg() {
+        if (next() != 0xff || next() != 0xd8) invalidPicture()
+        var scanning = false
+        var sawScan = false
+        while (true) {
+            while (next() != 0xff) {
+                if (!scanning) invalidPicture()
+            }
+            var marker = next()
+            while (marker == 0xff) marker = next() // fill bytes
+            when (marker) {
+                0xd9 -> {
+                    if (!sawScan) invalidPicture()
+                    return
+                }
+                0xd8 -> invalidPicture()
+                0x00, in 0xd0..0xd7 -> if (!scanning) invalidPicture() // stuffed FF or restart
+                0x01 -> Unit // standalone TEM
+                else -> {
+                    skip((next() shl 8) + next() - 2)
+                    scanning = marker == 0xda || (scanning && marker == 0xdc) // SOS or in-scan DNL
+                    if (scanning) sawScan = true
+                }
+            }
+        }
+    }
+
+    private fun colorTable(flags: Int) {
+        if (flags and 0x80 != 0) skip(6 shl (flags and 7))
+    }
+
+    fun gif() {
+        // BitmapFactory already identified GIF and validated its dimensions.
+        skip(10) // signature, version, width and height
+        val flags = next()
+        skip(2)
+        colorTable(flags)
+        var sawImage = false
+        while (true) {
+            when (next()) {
+                0x3b -> {
+                    if (!sawImage) invalidPicture()
+                    return
+                }
+                0x21 -> skip(1) // extension label
+                0x2c -> {
+                    skip(8) // position and dimensions
+                    colorTable(next())
+                    skip(1) // LZW minimum code size
+                    sawImage = true
+                }
+                else -> invalidPicture()
+            }
+            // Both extensions and image data are zero-terminated sub-blocks.
+            var size = next()
+            while (size != 0) {
+                skip(size)
+                size = next()
+            }
+        }
+    }
+}
+
 /** Decode a small sample, never an arbitrary full-size remote bitmap. Preserve the original bytes. */
 internal fun decodePicture(file: File, type: String?): CheckedPicture {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -44,19 +137,14 @@ internal fun decodePicture(file: File, type: String?): CheckedPicture {
 
     // Some decoders fill in missing rows or accept a truncated last frame without an error.
     RandomAccessFile(file, "r").use { data ->
-        fun tail(bytes: Int): Int {
-            if (data.length() < bytes) invalidPicture()
-            data.seek(data.length() - bytes)
-            return when (bytes) {
-                1 -> data.readUnsignedByte()
-                2 -> data.readUnsignedShort()
-                else -> data.readInt()
-            }
-        }
         when (extension) {
-            "jpg" -> if (tail(2) != 0xffd9) invalidPicture()
-            "png" -> if (tail(8) != 0x49454e44) invalidPicture() // IEND
-            "gif" -> if (tail(1) != 0x3b) invalidPicture()
+            "jpg" -> PictureMarkers(data).jpeg()
+            "gif" -> PictureMarkers(data).gif()
+            "png" -> {
+                if (data.length() < 8) invalidPicture()
+                data.seek(data.length() - 8)
+                if (data.readInt() != 0x49454e44) invalidPicture() // IEND
+            }
             "webp" -> {
                 data.seek(4)
                 if (Integer.reverseBytes(data.readInt()) + 8L != data.length()) invalidPicture()

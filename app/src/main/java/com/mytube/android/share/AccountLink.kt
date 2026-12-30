@@ -1,6 +1,7 @@
 package com.mytube.android.share
 
 import java.net.URI
+import java.net.URLDecoder
 
 private val accountHosts = setOf("accounts.google.com", "myaccount.google.com", "accounts.youtube.com")
 private val accountPaths = setOf(
@@ -25,9 +26,10 @@ internal fun isAccountLink(uri: URI): Boolean {
     if (path.any { it in accountPaths }) return true
     if (uri.rawQuery == null && uri.rawFragment == null) return false
     // "code" alone is also used for media links and invites.
-    val keys = sequenceOf(uri.query, uri.fragment).filterNotNull()
+    // Split before decoding so encoded delimiters in a search or nested URL stay in its value.
+    val keys = sequenceOf(uri.rawQuery, uri.rawFragment).filterNotNull()
         .flatMap { it.splitToSequence('&', '?', ';') }
-        .map { it.substringBefore('=').lowercase() }
+        .map { URLDecoder.decode(it.substringBefore('='), "UTF-8").lowercase() }
         .toSet()
     return keys.any { it in authKeys } ||
         ("state" in keys && "error" in keys) ||

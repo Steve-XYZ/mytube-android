@@ -1,7 +1,9 @@
 package com.mytube.android.download
 
+import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -86,6 +88,39 @@ class DirectValidationTest {
         }
         assertTrue(denied.exceptionOrNull() is DirectFileException)
         assertTrue(directory.listFiles()!!.isEmpty())
+    }
+
+    @Test fun completePicturesKeepTrailingDataButEmbeddedMarkersCannotEndATruncatedImage() = runBlocking {
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(0xffff0000.toInt())
+        val jpeg = ByteArrayOutputStream().apply {
+            check(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, this))
+        }.toByteArray()
+        bitmap.recycle()
+        // A COM segment across a buffer boundary contains a false EOI.
+        val comment = byteArrayOf(-1, -2, -128, 0) + ByteArray(32764) + byteArrayOf(-1, -39)
+        val still = jpeg.copyOf(2) + comment + jpeg.copyOfRange(2, jpeg.size)
+        // One black pixel and a comment containing a false GIF trailer.
+        val gif = "GIF89a".encodeToByteArray() + byteArrayOf(
+            1, 0, 1, 0, -128, 0, 0, 0, 0, 0, -1, -1, -1,
+            0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0,
+            0x21, -2, 1, 0x3b, 0, 0x3b,
+        )
+        for ((type, picture, endSize) in listOf(Triple("image/jpeg", still, 2), Triple("image/gif", gif, 1))) {
+            val url = "https://fixture.invalid/picture"
+            val original = picture + byteArrayOf(0, 0, 0, 8) + "ftyp".encodeToByteArray()
+            val engine = ImageDownloadEngine { Fixture(it, type, original) }
+            engine.preview(url, directory).recycle()
+            val saved = engine.download(url, directory, {}, { _, _ -> })
+            assertArrayEquals(original, saved.file.readBytes())
+            check(saved.file.delete())
+
+            val truncated = picture.copyOf(picture.size - endSize)
+            val broken = ImageDownloadEngine { Fixture(it, type, truncated) }
+            val result = runCatching { broken.download(url, directory, {}, { _, _ -> }) }
+            assertTrue(type, result.exceptionOrNull() is DirectFileException)
+            assertTrue(directory.listFiles()!!.isEmpty())
+        }
     }
 
     @Test fun unknownLengthAudioIsByteExactAndNeverReportsInventedPercentages() = runBlocking {
