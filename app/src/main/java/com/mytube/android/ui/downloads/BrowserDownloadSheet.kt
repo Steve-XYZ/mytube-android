@@ -380,7 +380,7 @@ private fun FormatRow(
 @Composable
 private fun DestinationSummary(fileName: String?, enabled: Boolean, onRename: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val folder = Environment.DIRECTORY_DOWNLOADS + "/" + stringResource(R.string.app_name)
+    val folder = Environment.DIRECTORY_DOWNLOADS + "/" + stringResource(R.string.download_directory)
     Row(Modifier.panel().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(R.drawable.sheet_folder), null, Modifier.size(16.dp), tint = colors.onSurfaceVariant)
         Column(Modifier.weight(1f).padding(start = 6.dp, top = 6.dp, bottom = 6.dp)) {

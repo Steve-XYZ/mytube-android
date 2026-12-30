@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import com.mytube.android.R
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
@@ -24,6 +25,7 @@ class MediaStorePublisher(
 ) {
     private val resolver = context.applicationContext.contentResolver
     private val packageName = context.packageName
+    private val directoryName = context.getString(R.string.download_directory)
 
     fun publish(file: File): PublishedMedia = publish(file, null)
 
@@ -51,7 +53,7 @@ class MediaStorePublisher(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(
                     MediaStore.MediaColumns.RELATIVE_PATH,
-                    "${Environment.DIRECTORY_DOWNLOADS}/MyTube",
+                    "${Environment.DIRECTORY_DOWNLOADS}/$directoryName",
                 )
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             } else {
@@ -148,11 +150,11 @@ class MediaStorePublisher(
             if (!it.moveToFirst()) return null
             if (modern) {
                 check(it.getString(1) == packageName)
-                check(it.getString(2)?.trimEnd('/') == "${Environment.DIRECTORY_DOWNLOADS}/MyTube")
+                check(it.getString(2)?.trimEnd('/') == "${Environment.DIRECTORY_DOWNLOADS}/$directoryName")
             } else {
                 val folder = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    "MyTube",
+                    directoryName,
                 )
                 check(File(it.getString(1)).canonicalFile == File(folder, target.fileName).canonicalFile)
             }
@@ -174,7 +176,7 @@ class MediaStorePublisher(
     private fun legacyDestination(fileName: String): File {
         val directory = File(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            "MyTube",
+            directoryName,
         )
         directory.mkdirs()
         check(directory.isDirectory) { "Unable to create the MyTube downloads directory" }

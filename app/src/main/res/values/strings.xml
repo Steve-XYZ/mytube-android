@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="download_directory" translatable="false">MyTube</string>
     <string name="app_name">MyTube</string>
     <string name="nav_browser">Browser</string>
     <string name="nav_downloads">Downloads</string>

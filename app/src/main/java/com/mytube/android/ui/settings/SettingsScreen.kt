@@ -389,7 +389,7 @@ private fun StorageMeter() {
             text = stringResource(
                 R.string.settings_storage_location,
                 Environment.DIRECTORY_DOWNLOADS,
-                stringResource(R.string.app_name),
+                stringResource(R.string.download_directory),
             ),
             modifier = Modifier.clearAndSetSemantics { contentDescription = location },
             color = color,

@@ -4,6 +4,10 @@ on:
     paths:
       - '.github/workflows/android-pairs.yml'
       - '.github/bench/**'
+      - 'scripts/sign-personal.sh'
+      - 'app/src/personal/**'
+      - 'app/build.gradle.kts'
+      - 'app/src/main/**/MediaStorePublisher.kt'
       - 'app/src/androidTest/**/bench/**'
 permissions:
   contents: read
@@ -16,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [compare, direct-files]
+        scenario: [compare, direct-files, personal-install]
     env:
       SCENARIO: ${{ matrix.scenario }}
     steps:
@@ -30,7 +34,11 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v6
+      - name: Build isolated Personal packages on the disposable runner
+        if: matrix.scenario == 'personal-install'
+        run: bash .github/bench/personal.sh build
       - name: Prepare one matched pair with the same disposable key and test APK
+        if: matrix.scenario != 'personal-install'
         run: |
           set -eu
           if ! command -v ffmpeg; then
@@ -110,7 +118,9 @@ jobs:
               adb shell wm dismiss-keyguard
               adb shell wm size
               adb shell wm density
-              if [[ "$SCENARIO" == direct-files ]]; then
+              if [[ "$SCENARIO" == personal-install ]]; then
+                bash .github/bench/personal.sh check
+              elif [[ "$SCENARIO" == direct-files ]]; then
                 bash .github/bench/files.sh
               else
                 python -u .github/bench/pairs.py

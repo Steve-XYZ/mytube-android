@@ -56,6 +56,15 @@ android {
                 "proguard-debug.pro",
             )
         }
+        // A permanent, independent install. Signing takes place outside Gradle
+        // on the owner's trusted host, never via the original release config.
+        create("personal") {
+            applicationIdSuffix = ".personal"
+            signingConfig = null
+            isDebuggable = false
+            isMinifyEnabled = false
+            matchingFallbacks += "release"
+        }
         release {
             signingConfig = signingConfigs.findByName("published")
             isMinifyEnabled = false
