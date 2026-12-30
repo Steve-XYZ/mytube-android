@@ -82,7 +82,8 @@ installed to retain access to their existing libraries. Public media folders
 remain accessible to other apps according to Android storage permissions.
 
 Build the unsigned ARM64 package from a verified main checkout, with the
-original app's signing environment unset. Use a positive code above every
+original app's signing environment unset. Use code 1 for the first installation.
+For updates use a code above every
 previous Personal build. Record the code, commit, installer checksum and signing
 certificate with the private release. Version names may repeat. The code and
 certificate determine update eligibility.

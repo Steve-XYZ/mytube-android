@@ -58,8 +58,9 @@ if [[ "$1" == build ]]; then
         sign_lab "$apk/app-x86_64-personal-unsigned.apk" "$lab/upgrade.apk"
         scripts/sign-personal.sh "$arm" "$lab/two.apk" "$lab/one.apk"
         if scripts/sign-personal.sh "$arm" "$lab/two.apk" FIRST-INSTALL; then exit 1; fi
-        cp "$lab/com.mytube.android-test-only/certificate.sha256" "$v/certificate.sha256"
         if scripts/sign-personal.sh "$arm" "$lab/bad.apk" FIRST-INSTALL; then exit 1; fi
+        cp "$lab/com.mytube.android-test-only/certificate.sha256" "$v/certificate.sha256"
+        if scripts/sign-personal.sh "$arm" "$lab/bad.apk" "$lab/one.apk"; then exit 1; fi
         test ! -e "$lab/bad.apk"
         echo "Ephemeral ARM64 sign and upgrade verified. Wrong pin, equal code and overwrite refused."
       fi

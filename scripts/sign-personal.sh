@@ -40,7 +40,9 @@ check_signed() {
 }
 code=$(check_identity "$input")
 if apksigner verify "$input" >/dev/null 2>&1; then die "Refusing to re-sign an APK."; fi
-if [[ "$previous" != FIRST-INSTALL ]]; then
+if [[ "$previous" == FIRST-INSTALL ]]; then
+  ((code == 1)) || die "First install must use Personal version code 1."
+else
   check_signed "$previous"
   old=$(check_identity "$previous")
   ((code > old)) || die "Increase releaseNumber above the previous version."
@@ -52,7 +54,7 @@ key=$(keytool -exportcert -keystore "$vault/personal.p12" -storetype PKCS12 \
 tmp=$(mktemp -d "$(dirname "$dest")/.personal-XXXXXXXX")
 trap 'rm -f "$tmp/app.apk" "$tmp/app.apk.idsig"; rmdir "$tmp"' EXIT
 apksigner sign --ks "$vault/personal.p12" --ks-key-alias mytube-personal \
-  --ks-pass "file:$vault/password.txt" --key-pass "file:$vault/password.txt" \
+  --ks-pass "file:$vault/password.txt" \
   --out "$tmp/app.apk" "$input"
 check_signed "$tmp/app.apk"
 [[ "$(check_identity "$tmp/app.apk")" == "$code" ]] || die "Package changed."
