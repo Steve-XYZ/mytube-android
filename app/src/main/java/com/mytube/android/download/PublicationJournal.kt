@@ -89,7 +89,13 @@ internal class PublicationJournal(
         write(id, target, digest)
     }
 
-    fun finish(target: PublishedMedia): PublishedMedia = store.finish(target)
+    fun finish(id: String, target: PublishedMedia): PublishedMedia {
+        val saved = store.finish(target)
+        // MediaStore may suffix a colliding name when the file becomes visible.
+        // Only the actual name can authorize later cancellation cleanup.
+        if (saved.fileName != target.fileName) write(id, saved, read(id).digest)
+        return saved
+    }
 
     suspend fun save(id: String, source: File, requestedName: String?): Boolean {
         val job = currentCoroutineContext().job
@@ -100,14 +106,23 @@ internal class PublicationJournal(
                 try {
                     copy(id, target, source) { job.ensureActive() }
                     job.ensureActive()
-                    finish(target)
                 } catch (error: Throwable) {
                     discard(id, target)
                     throw error
                 }
+                // Once unpending starts, even an exception can leave the file
+                // visible (e.g. no space to persist a provider-added suffix).
+                // Preserve the verified receipt so Retry can adopt that URI.
+                finish(id, target)
             },
             record = { media -> record(id, media) },
-            discard = { media -> discard(id, media) },
+            discard = { media ->
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    retireVisible(id, media, read(id).digest)
+                } else {
+                    discard(id, media)
+                }
+            },
         )
     }
 
@@ -120,6 +135,25 @@ internal class PublicationJournal(
     private fun discard(id: String, media: PublishedMedia) {
         store.removeReservation(media)
         entry(id).delete()
+    }
+
+    // A cancel can win even during the final Room write. Do not use a stale
+    // pre-hash inspection to delete a now renamed, moved or edited public file.
+    private fun retireVisible(id: String, expected: PublishedMedia, digest: ByteArray?) {
+        fun unchangedLocation() = try {
+            val current = store.inspect(expected)
+            current != null && !current.pending && current.media.fileName == expected.fileName
+        } catch (_: DestinationChanged) {
+            false
+        }
+        if (digest != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+            unchangedLocation() && store.matches(expected.uri, digest) {} && unchangedLocation()
+        ) {
+            discard(id, expected)
+        } else {
+            // Never retry this cleanup just because the original name or bytes return.
+            entry(id).delete()
+        }
     }
 
     suspend fun recoverAll() = withContext(Dispatchers.IO) {
@@ -183,16 +217,23 @@ internal class PublicationJournal(
         // Requeued items run this check after the worker has claimed them.
         if (task?.state == DownloadState.Queued) return@withContext false
         val (media, digest) = read(id)
-        val stored = inspectAfterMount(media, deadline)
+        val stored = try {
+            inspectAfterMount(media, deadline)
+        } catch (_: DestinationChanged) {
+            // The URI now points outside our destination. Do not open it or
+            // delete it, and do not let this receipt block a future Retry.
+            if (task?.state == DownloadState.Running && repository.fail(id, MovedDestination)) {
+                partialDownload(context, id).deleteRecursively()
+            }
+            journal.delete()
+            return@withContext true
+        }
         if (task?.state != DownloadState.Running) {
             when {
                 stored == null -> journal.delete()
                 stored.pending -> discard(id, media)
                 task == null -> journal.delete()
-                // Never delete a visible item whose owner, path or contents changed.
-                task.state == DownloadState.Cancelled && digest != null &&
-                    android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
-                    store.matches(media.uri, digest) {} -> discard(id, media)
+                task.state == DownloadState.Cancelled -> retireVisible(id, media, digest)
             }
             return@withContext true
         }
@@ -205,13 +246,13 @@ internal class PublicationJournal(
                 // failure so an explicit retry can reserve a distinct filename.
                 if (stored?.pending == true) discard(id, media)
                 val visible = stored != null && !stored.pending
-                if (repository.fail(id, if (visible) UnverifiedVisible else InterruptedCopy)) {
+                if (repository.fail(id, if (visible) UnverifiedVisible else InterruptedCopy) || visible) {
                     journal.delete()
                 }
             } else {
                 checkNotNull(stored)
-                val saved = if (stored.pending) finish(media) else stored.media
-                if (!record(id, saved)) discard(id, saved)
+                val saved = if (stored.pending) finish(id, media) else stored.media
+                if (!record(id, saved)) retireVisible(id, if (stored.pending) saved else media, digest)
             }
         }
         partialDownload(context, id).deleteRecursively()
@@ -221,6 +262,7 @@ internal class PublicationJournal(
     companion object {
         const val InterruptedCopy = "The save was interrupted. Retry to download again. [SAVE/INCOMPLETE]"
         const val UnverifiedVisible = "An unverified file was kept in Downloads. Retry to save a new copy. [SAVE/STORAGE]"
+        const val MovedDestination = "The saved file changed location or owner. Retry to save a new copy. [SAVE/STORAGE]"
         const val SaveUnavailable = "Can’t verify the saved file. Check Downloads and storage access, then retry. [SAVE/STORAGE]"
     }
 }

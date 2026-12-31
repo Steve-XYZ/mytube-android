@@ -19,4 +19,8 @@
     <string name="downloads_cancelled">Cancelled</string>
     <string name="downloads_legacy_access">An earlier version couldn’t verify access. Check the original link and only save files you have permission to download.</string>
     <string name="direct_reconnecting">Connection interrupted · Retrying once…</string>
+    <plurals name="downloads_hidden_failures">
+        <item quantity="one">%1$d download failed · View in All</item>
+        <item quantity="other">%1$d downloads failed · View latest in All</item>
+    </plurals>
 </resources>

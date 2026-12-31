@@ -122,7 +122,6 @@ class ImageDownloadEngineTest {
             Response(url, 200),
             Response(url, 200, bytes = byteArrayOf(1), length = 2),
             Response(url, 200, bytes = byteArrayOf(1, 2), length = 1),
-            Response(url, 200, length = 50L * 1024 * 1024 + 1),
             Response(url, 200, type = "text/html", bytes = "error".toByteArray()),
         )) {
             val folder = temporary.newFolder()
@@ -135,6 +134,59 @@ class ImageDownloadEngineTest {
             assertFalse(100 in progress)
             assertTrue(folder.listFiles()!!.isEmpty())
         }
+    }
+
+    @Test
+    fun `hard size caps stop before a body read and cannot be retried from the queue`() = runTest {
+        for ((preset, limit) in listOf(DownloadFormatPreset.ImageOriginal to 50, DownloadFormatPreset.AudioMp3 to 512)) {
+            val audio = preset == DownloadFormatPreset.AudioMp3
+            val link = if (audio) "https://example.invalid/sample.mp3" else image
+            val type = if (audio) "audio/mpeg" else "image/png"
+            val response = object : Response(URL(link), 200, type = type, length = limit * 1024L * 1024L + 1) {
+                override fun getInputStream(): InputStream = error("Oversized body was opened")
+            }
+            val engine = ImageDownloadEngine { response }
+            val folder = temporary.newFolder()
+            val failure = runCatching {
+                if (audio) engine.downloadMp3(link, folder, {}, { _, _ -> })
+                else engine.download(link, folder, {}, { _, _ -> })
+            }.exceptionOrNull()
+            check(failure is DirectFileException)
+            assertFalse(failure.canRetry)
+            val message = downloadErrorMessage(failure, preset)
+            assertTrue(message.contains("$limit MiB"))
+            assertFalse(permitsRetry(message))
+            assertTrue(response.closed)
+            assertTrue(folder.listFiles()!!.isEmpty())
+        }
+    }
+
+    @Test
+    fun `dimension limits are final and accept exact boundary sizes`() {
+        checkPictureDimensions(10_000, 10_000)
+        checkPictureDimensions(1, 65_535)
+        for ((width, height) in listOf(10_000 to 10_001, 65_536 to 1)) {
+            val failure = runCatching { checkPictureDimensions(width, height) }.exceptionOrNull()
+            check(failure is DirectFileException)
+            assertFalse(permitsRetry(downloadErrorMessage(failure, DownloadFormatPreset.ImageOriginal)))
+        }
+    }
+
+    @Test
+    fun `preview cap leaves save available and interrupted original still offers retry`() = runTest {
+        val folder = temporary.newFolder()
+        val preview = ImageDownloadEngine { Response(it, 200, length = 5L * 1024 * 1024 + 1) }
+        val tooLarge = runCatching { preview.preview(image, folder) }.exceptionOrNull()
+        assertTrue(tooLarge is DirectFileException && tooLarge.canRetry)
+        val oversized = ImageDownloadEngine { Response(it, 200, length = 50L * 1024 * 1024 + 1) }
+        val exceedsBoth = runCatching { oversized.preview(image, folder) }.exceptionOrNull()
+        assertTrue(exceedsBoth is DirectFileException && !exceedsBoth.canRetry)
+
+        val transfer = ImageDownloadEngine { Response(it, 200, bytes = byteArrayOf(1), length = 2) }
+        val interrupted = runCatching { transfer.download(image, folder, {}, { _, _ -> }) }.exceptionOrNull()
+        check(interrupted is DirectFileException)
+        assertTrue(permitsRetry(downloadErrorMessage(interrupted, DownloadFormatPreset.ImageOriginal)))
+        assertTrue(folder.listFiles()!!.isEmpty())
     }
 
     @Test

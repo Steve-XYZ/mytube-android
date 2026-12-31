@@ -19,6 +19,7 @@ data class PublishedMedia(
 
 internal data class StoredTarget(val media: PublishedMedia, val pending: Boolean)
 internal class IncompleteSave : Exception()
+internal class DestinationChanged : Exception()
 
 class MediaStorePublisher(
     context: Context,
@@ -148,17 +149,27 @@ class MediaStorePublisher(
         } else null
         return checkNotNull(resolver.query(uri, columns, args, null)).use {
             if (!it.moveToFirst()) return null
+            // Missing metadata can be temporary while Android mounts storage.
+            // Only a positive mismatch permits retiring a receipt.
+            val name = it.getString(0)
+            check(!name.isNullOrBlank())
             if (modern) {
-                check(it.getString(1) == packageName)
-                check(it.getString(2)?.trimEnd('/') == "${Environment.DIRECTORY_DOWNLOADS}/$directoryName")
+                val owner = it.getString(1)
+                val path = it.getString(2)
+                check(!owner.isNullOrBlank() && !path.isNullOrBlank() && !it.isNull(3))
+                if (owner != packageName || path.trimEnd('/') != "${Environment.DIRECTORY_DOWNLOADS}/$directoryName") {
+                    throw DestinationChanged()
+                }
             } else {
                 val folder = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
                     directoryName,
                 )
-                check(File(it.getString(1)).canonicalFile == File(folder, target.fileName).canonicalFile)
+                val path = it.getString(1)
+                check(!path.isNullOrBlank())
+                if (File(path).canonicalFile != File(folder, target.fileName).canonicalFile) throw DestinationChanged()
             }
-            StoredTarget(target.copy(fileName = it.getString(0) ?: target.fileName), modern && it.getInt(3) == 1)
+            StoredTarget(target.copy(fileName = name), modern && it.getInt(3) == 1)
         }
     }
 

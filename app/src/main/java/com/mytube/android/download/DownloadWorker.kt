@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
@@ -45,7 +46,9 @@ class DownloadWorker(
     private val engine = application.container.youtubeDlEngine
     private val imageEngine = application.container.imageDownloadEngine
     private val publications = application.container.publications
-    private var activeDownloadId: String? = null
+    // A foreground worker needs one ID for all its updates. Truncating a
+    // task hash allowed two live workers to replace each other's notification.
+    private val notificationId = nextNotificationId.getAndIncrement()
 
     override suspend fun doWork(): Result {
         val downloadId = inputData.getString(DownloadIdKey) ?: return Result.failure()
@@ -53,7 +56,6 @@ class DownloadWorker(
     }
 
     private suspend fun runAttempt(downloadId: String): Result = coroutineScope {
-        activeDownloadId = downloadId
         val task = repository.get(downloadId)
             ?: return@coroutineScope Result.failure()
         currentCoroutineContext().job.invokeOnCompletion { cause ->
@@ -110,7 +112,6 @@ class DownloadWorker(
                     outputDirectory.deleteRecursively()
                 }
             }
-            activeDownloadId = null
         }
     }
 
@@ -209,15 +210,17 @@ class DownloadWorker(
         original: Boolean = false,
     ): ForegroundInfo {
         createNotificationChannel()
-        val notificationId = NotificationIdBase +
-            (activeDownloadId ?: title).hashCode().absoluteValueMod(10_000)
+        val downloadId = requireNotNull(inputData.getString(DownloadIdKey))
         val openIntent = FinishedNotifier.openApp(applicationContext, MainActivity.OpenDownloads)
         val cancelIntent = PendingIntent.getBroadcast(
             applicationContext,
             notificationId,
             Intent(applicationContext, DownloadActionReceiver::class.java).apply {
                 action = DownloadActionReceiver.CancelAction
-                putExtra(DownloadActionReceiver.DownloadIdExtra, activeDownloadId)
+                // Extras do not distinguish PendingIntents. Bind the action to
+                // its exact task even if a new process reuses a notification ID.
+                data = Uri.fromParts("mytube-download", downloadId, null)
+                putExtra(DownloadActionReceiver.DownloadIdExtra, downloadId)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -284,7 +287,7 @@ class DownloadWorker(
         const val EtaSecondsKey = "eta_seconds"
         const val DownloadTag = "mytube-download"
         private const val NotificationChannelId = "downloads"
-        private const val NotificationIdBase = 20_000
+        private val nextNotificationId = AtomicInteger(20_000)
     }
 }
 
@@ -293,9 +296,6 @@ internal fun needsSavingStatus(verifiedBytes: Long, lastProgress: Int): Boolean 
 
 /** Where a download is kept until it is complete. */
 internal fun partialDownload(context: Context, id: String): File = File(context.cacheDir, "downloads/$id")
-
-private fun Int.absoluteValueMod(divisor: Int): Int =
-    if (this == Int.MIN_VALUE) 0 else kotlin.math.abs(this) % divisor
 
 // A blocking MediaStore write may finish after WorkManager cancellation. Resolve ownership
 // before returning from IO, where cancellation could otherwise drop the newly created URI.

@@ -206,7 +206,11 @@ class ImageDownloadEngine(
         Mp3(512, "This MP3 exceeds 512 MiB. Choose a smaller file.");
 
         fun checkSize(bytes: Long) {
-            if (bytes > limitMiB * 1024L * 1024L) throw DirectFileException(error)
+            if (bytes > limitMiB * 1024L * 1024L) {
+                // The gallery still offers Save when only the smaller preview limit was reached.
+                if (this == Preview) Image.checkSize(bytes)
+                throw DirectFileException(error, canRetry = this == Preview)
+            }
         }
     }
 

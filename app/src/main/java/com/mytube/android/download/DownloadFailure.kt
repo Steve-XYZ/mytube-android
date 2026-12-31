@@ -82,7 +82,9 @@ private fun classify(error: Throwable, preset: DownloadFormatPreset, stage: Down
     if (error is IncompleteSave) {
         return Failure(Issue.STORAGE, "The saved bytes didn’t match the download. Check free space and retry.")
     }
-    if (error is DirectFileException) return error.status?.let(::fromHttp) ?: Failure(Issue.FILE, error.reason)
+    if (error is DirectFileException) {
+        return error.status?.let(::fromHttp) ?: Failure(if (error.canRetry) Issue.FILE else Issue.FORMAT, error.reason)
+    }
     if (error is InvalidDownloadSource) {
         return Failure(Issue.SOURCE, "This link cannot be downloaded. Add a direct HTTPS media link without account information.")
     }
