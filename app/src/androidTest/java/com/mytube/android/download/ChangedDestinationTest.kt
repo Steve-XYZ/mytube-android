@@ -1,7 +1,9 @@
 package com.mytube.android.download
 
 import android.content.ContentValues
+import android.content.ContentUris
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.room.Room
@@ -14,6 +16,7 @@ import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.RoomDownloadRepository
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
@@ -103,6 +106,42 @@ class ChangedDestinationTest {
         check(!partial.exists())
         retry(id, PublicationJournal.MovedDestination)
         check(read(first.uri).contentEquals(original))
+    }
+
+    @SdkSuppress(minSdkVersion = 29)
+    @Test fun failureAfterUnpendingKeepsBothFilesAndRetryAdoptsThePublishedUri() = withFixture {
+        val first = store.publish(source, source.name)
+        check(created.add(first.uri))
+        val id = repo.create("https://fixture.invalid/${source.name}",
+            DownloadFormatPreset.ImageOriginal, null, source.name).id
+        check(repo.claimForRun(id, 1))
+        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        fun visible() = checkNotNull(resolver.query(
+            collection, arrayOf(MediaStore.MediaColumns._ID),
+            "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE ? AND ${MediaStore.MediaColumns.IS_PENDING}=0",
+            arrayOf("${source.nameWithoutExtension}%"), null,
+        )).use { cursor ->
+            buildSet { while (cursor.moveToNext()) add(ContentUris.withAppendedId(collection, cursor.getLong(0))) }
+        }
+        // Fail the first journal access after the duplicate becomes visible.
+        // No storage filling, timing sleeps or fault injection in production.
+        val fault = IOException("ENOSPC")
+        val full = object : ContextWrapper(context) {
+            override fun getNoBackupFilesDir(): File {
+                if (visible().size == 2) throw fault
+                return super.getNoBackupFilesDir()
+            }
+        }
+        val result = runCatching { PublicationJournal(full, store, repo).save(id, source, source.name) }
+        check(result.exceptionOrNull() === fault)
+        val second = (visible() - first.uri).single()
+        check(created.add(second))
+        check(repo.fail(id, PublicationJournal.SaveUnavailable))
+        check(repo.resume(id) && repo.claimForRun(id, 1))
+        check(journal.recover(id))
+        val recovered = checkNotNull(repo.get(id))
+        check(recovered.state == DownloadState.Completed && recovered.outputUri == second.toString())
+        check(visible() == created && created.all { read(it).contentEquals(original) })
     }
 
     @SdkSuppress(minSdkVersion = 29)

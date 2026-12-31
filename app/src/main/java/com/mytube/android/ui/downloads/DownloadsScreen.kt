@@ -65,8 +65,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -190,6 +192,7 @@ fun DownloadsScreen(
 ) {
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.All) }
     val listState = rememberLazyListState()
+    var revealFailureId by remember { mutableStateOf<String?>(null) }
     val focusManager = LocalFocusManager.current
 
     val keyboard = LocalSoftwareKeyboardController.current
@@ -199,6 +202,7 @@ fun DownloadsScreen(
     // A second share can contain the same URL while the user is deep in the queue.
     LaunchedEffect(sharedRequestId, uiState.pasted) {
         if (sharedRequestId != null || uiState.pasted) {
+            revealFailureId = null
             filter = DownloadFilter.All
             // A Share can create this route while the parent is still measuring it.
             // Request the next layout instead of forcing a nested measurement.
@@ -226,6 +230,19 @@ fun DownloadsScreen(
         }
     }
     val visible = queue.getValue(filter)
+    val latestRows by rememberUpdatedState(visible)
+    LaunchedEffect(revealFailureId, filter) {
+        val id = revealFailureId ?: return@LaunchedEffect
+        // Let All replace the filtered list first. Scrolling during the tap can
+        // clamp to the old (sometimes empty) list and leave the failure offscreen.
+        withFrameNanos { }
+        if (filter == DownloadFilter.All && revealFailureId == id) {
+            val index = latestRows.indexOfFirst { it.id == id && it.state == DownloadState.Failed }
+            // Header and Quick Add precede the queue.
+            if (index >= 0) listState.scrollToItem(index + 2)
+        }
+        revealFailureId = null
+    }
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         LazyColumn(
             state = listState,
@@ -307,12 +324,10 @@ fun DownloadsScreen(
             }
             if (failed.isNotEmpty()) {
                 FailureSummary(failed.size) {
-                    val latest = failed.maxBy { it.updatedAt }
                     keyboard?.hide()
                     focusManager.clearFocus(force = true)
+                    revealFailureId = failed.maxBy { it.updatedAt }.id
                     filter = DownloadFilter.All
-                    // In All, the header and Quick add precede the first task.
-                    listState.requestScrollToItem(2 + uiState.downloads.indexOf(latest))
                 }
             }
         }

@@ -54,7 +54,7 @@ done
 run_fixture bench.VideoRecoveryTest 1
 run_fixture bench.DirectBackoffTest 1
 run_fixture download.DirectValidationTest 5
-run_fixture download.ChangedDestinationTest 4
+run_fixture download.ChangedDestinationTest 5
 run_fixture bench.NotificationCancelTest 1
 run_fixture bench.DirectGalleryTest 1
 adb logcat -d -s MyTubeBench:I > "$RUNNER_TEMP/measurements.txt"

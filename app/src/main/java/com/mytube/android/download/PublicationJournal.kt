@@ -106,11 +106,14 @@ internal class PublicationJournal(
                 try {
                     copy(id, target, source) { job.ensureActive() }
                     job.ensureActive()
-                    finish(id, target)
                 } catch (error: Throwable) {
                     discard(id, target)
                     throw error
                 }
+                // Once unpending starts, even an exception can leave the file
+                // visible (e.g. no space to persist a provider-added suffix).
+                // Preserve the verified receipt so Retry can adopt that URI.
+                finish(id, target)
             },
             record = { media -> record(id, media) },
             discard = { media ->
