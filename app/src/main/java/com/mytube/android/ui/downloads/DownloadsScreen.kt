@@ -58,6 +58,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,6 +87,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -125,6 +128,7 @@ private data class QuickAddRequest(val url: String, val format: DownloadFormatPr
 @Composable
 fun DownloadsRoute(
     viewModel: DownloadsViewModel,
+    results: Flow<DownloadTask>,
     onPaste: () -> Unit,
     pasteError: Int?,
     onClearError: () -> Unit,
@@ -151,6 +155,7 @@ fun DownloadsRoute(
     }
 
     DownloadsScreen(
+        results = results,
         uiState = uiState,
         onPaste = onPaste,
         pasteError = pasteError,
@@ -189,6 +194,7 @@ fun DownloadsScreen(
     onOpenSource: (String) -> Unit = {},
     reselected: Flow<*> = emptyFlow<Unit>(),
     offersCopiedLinks: Boolean = false,
+    results: Flow<DownloadTask> = emptyFlow(),
 ) {
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.All) }
     val listState = rememberLazyListState()
@@ -331,6 +337,19 @@ fun DownloadsScreen(
                 }
             }
         }
+        // A separate inline host reserves its own space. Its polite live region
+        // never covers an action or replaces a permission notice or Undo.
+        val feedback = remember { SnackbarHostState() }
+        val resources = LocalResources.current
+        LaunchedEffect(results, filter) {
+            results.collect { task ->
+                // Active and Done already announce failures via FailureSummary.
+                if (task.state == DownloadState.Failed && filter != DownloadFilter.All) return@collect
+                val text = if (task.state == DownloadState.Completed) R.string.notice_saved else R.string.notice_failed
+                feedback.showSnackbar(resources.getString(text, task.title))
+            }
+        }
+        SnackbarHost(feedback)
     }
 }
 

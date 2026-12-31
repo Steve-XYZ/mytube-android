@@ -116,13 +116,7 @@ internal class PublicationJournal(
                 finish(id, target)
             },
             record = { media -> record(id, media) },
-            discard = { media ->
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    retireVisible(id, media, read(id).digest)
-                } else {
-                    discard(id, media)
-                }
-            },
+            discard = { media -> retireVisible(id, media, read(id).digest, justWritten = true) },
         )
     }
 
@@ -139,14 +133,19 @@ internal class PublicationJournal(
 
     // A cancel can win even during the final Room write. Do not use a stale
     // pre-hash inspection to delete a now renamed, moved or edited public file.
-    private fun retireVisible(id: String, expected: PublishedMedia, digest: ByteArray?) {
+    private fun retireVisible(
+        id: String, expected: PublishedMedia, digest: ByteArray?, justWritten: Boolean = false,
+    ) {
         fun unchangedLocation() = try {
             val current = store.inspect(expected)
             current != null && !current.pending && current.media.fileName == expected.fileName
         } catch (_: DestinationChanged) {
             false
         }
-        if (digest != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
+        // Legacy rows have no owner field. Only roll back our own fresh write,
+        // never a rediscovered public file after a restart. Check bytes on both.
+        val owned = justWritten || android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+        if (digest != null && owned &&
             unchangedLocation() && store.matches(expected.uri, digest) {} && unchangedLocation()
         ) {
             discard(id, expected)

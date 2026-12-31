@@ -2,6 +2,7 @@ package com.mytube.android
 
 import android.content.ClipboardManager
 import android.os.Build
+import android.view.accessibility.AccessibilityManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -313,6 +314,7 @@ fun MyTubeApp(
     }
 
     val activeDownloads by downloadsViewModel.activeCount.collectAsStateWithLifecycle(initialValue = 0)
+    val queueResults = remember { MutableSharedFlow<DownloadTask>(extraBufferCapacity = 2) }
     val showDownload by rememberUpdatedState(openDownload)
     // A result banner from the previous section can obscure the queue's own error
     // or an account button. Cancel only that banner, never a more recent Undo.
@@ -325,7 +327,14 @@ fun MyTubeApp(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             downloadsViewModel.finished.collect { task ->
                 // Skip what the current screen already shows. Library lists only what was saved.
-                if (latestDestination == DownloadsDestination) return@collect
+                if (latestDestination == DownloadsDestination) {
+                    // The completed card can be offscreen or disappear from Active.
+                    // Send terminal changes only, never every progress update.
+                    if (context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled) {
+                        queueResults.tryEmit(task)
+                    }
+                    return@collect
+                }
                 if (latestDestination == LibraryDestination && task.state == DownloadState.Completed) return@collect
                 resultBanner = if (task.state == DownloadState.Completed) {
                     val image = task.outputMimeType?.startsWith("image/") == true
@@ -489,6 +498,7 @@ fun MyTubeApp(
                             DownloadsDestination -> NavEntry(key) { tabStates.SaveableStateProvider("Downloads") {
                                 DownloadsRoute(
                                     viewModel = downloadsViewModel,
+                                    results = queueResults,
                                     offersCopiedLinks = suggestionsEnabled && Build.VERSION.SDK_INT >= 31,
                                     onPaste = paste,
                                     pasteError = pasteError,
