@@ -5,10 +5,12 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import com.mytube.android.R
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.security.MessageDigest
 
 data class PublishedMedia(
@@ -89,6 +91,7 @@ class MediaStorePublisher(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             // A shared reservation can change even before the first write.
             if (inspect(target)?.media?.fileName != target.fileName ||
+                legacyPath(target.fileName).inputStream().use { it.read() } != -1 ||
                 resolver.openInputStream(target.uri)?.use { it.read() } != -1
             ) throw DestinationChanged()
         }
@@ -116,9 +119,12 @@ class MediaStorePublisher(
         return digest
     }
 
-    internal fun matches(uri: Uri, expected: ByteArray, checkActive: () -> Unit): Boolean {
+    internal fun matches(uri: Uri, expected: ByteArray, checkActive: () -> Unit): Boolean =
+        matches(checkNotNull(resolver.openInputStream(uri)), expected, checkActive)
+
+    private fun matches(stream: InputStream, expected: ByteArray, checkActive: () -> Unit): Boolean {
         val hash = MessageDigest.getInstance("SHA-256")
-        checkNotNull(resolver.openInputStream(uri)).use { input ->
+        stream.use { input ->
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 checkActive()
@@ -128,6 +134,21 @@ class MediaStorePublisher(
             }
         }
         return expected.contentEquals(hash.digest())
+    }
+
+    // Android 8 can briefly show different bytes via the provider and the public
+    // mount. An unchanged URI alone cannot authorize deleting an external edit.
+    // This runs only on the rollback IO path, never on normal completion.
+    internal fun unchangedBytes(target: PublishedMedia, digest: ByteArray): Boolean {
+        if (!matches(target.uri, digest) {}) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return true
+        val path = legacyPath(target.fileName)
+        if (!path.isFile) return false
+        if (path.length() == 0L) {
+            // Give a stale empty reservation one chance to reflect our write.
+            SystemClock.sleep(150)
+        }
+        return matches(path.inputStream(), digest) {}
     }
 
     internal fun finish(target: PublishedMedia): PublishedMedia {
@@ -176,19 +197,20 @@ class MediaStorePublisher(
                     throw DestinationChanged()
                 }
             } else {
-                val folder = File(
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                    directoryName,
-                )
                 val path = it.getString(1)
                 check(!path.isNullOrBlank())
-                if (File(path).canonicalFile != File(folder, target.fileName).canonicalFile) throw DestinationChanged()
+                if (File(path).canonicalFile != legacyPath(target.fileName).canonicalFile) throw DestinationChanged()
             }
             StoredTarget(target.copy(fileName = name), modern && it.getInt(3) == 1)
         }
     }
 
     internal fun removeReservation(target: PublishedMedia) {
+        // On 8–9 deleting the MediaStore row can leave its bytes behind. This
+        // path is reached only for a verified, fresh rollback, never on replay.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            check(legacyPath(target.fileName).delete()) { "Unable to remove the cancelled copy" }
+        }
         check(resolver.delete(target.uri, null, null) == 1 || inspect(target) == null) {
             "Unable to remove the destination file"
         }
@@ -199,11 +221,13 @@ class MediaStorePublisher(
     }
 
     @Suppress("DEPRECATION")
+    private fun legacyDirectory() =
+        File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), directoryName)
+
+    private fun legacyPath(fileName: String) = File(legacyDirectory(), fileName)
+
     private fun legacyDestination(fileName: String): File {
-        val directory = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            directoryName,
-        )
+        val directory = legacyDirectory()
         directory.mkdirs()
         check(directory.isDirectory) { "Unable to create the MyTube downloads directory" }
         return reserveLegacyFile(directory, fileName)

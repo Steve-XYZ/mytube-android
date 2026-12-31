@@ -202,6 +202,12 @@ class CompatibilityStorageTest {
         }
         check(runCatching { journal.save(id, fault, source.name) }.exceptionOrNull() === failure)
         check(!journal.recover(id) && repo.get(id)?.outputUri == null)
-        if (legacy) verifyPublicBytes(source.name, marker)
+        if (legacy) {
+            verifyPublicBytes(source.name, marker)
+            // A stale copy attempt must also refuse to open this edited path for writing.
+            val changed = PublishedMedia(created.single(), mimeTypeFor(source.extension), source.name)
+            check(runCatching { store.copy(changed, source) {} }.exceptionOrNull() is DestinationChanged)
+            verifyPublicBytes(source.name, marker)
+        }
     }
 }

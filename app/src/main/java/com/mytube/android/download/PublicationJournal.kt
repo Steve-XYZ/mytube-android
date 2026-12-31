@@ -158,7 +158,7 @@ internal class PublicationJournal(
         // never a rediscovered public file after a restart. Check bytes on both.
         val owned = justWritten || android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
         if (digest != null && owned &&
-            unchangedLocation() && store.matches(expected.uri, digest) {} && unchangedLocation()
+            unchangedLocation() && store.unchangedBytes(expected, digest) && unchangedLocation()
         ) {
             discard(id, expected)
         } else {
