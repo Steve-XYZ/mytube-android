@@ -6,10 +6,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -207,6 +213,67 @@ class DownloadsScreenTest {
     }
 
     @Test
+    fun activeFailureCanBeRevealedAndRetriedWithoutLosingDraft() {
+        val running = DownloadTask(
+            id = "direct", sourceUrl = "https://fixture.invalid/sky.png", title = "Sky",
+            formatPreset = DownloadFormatPreset.ImageOriginal, state = DownloadState.Running,
+            createdAt = 1, updatedAt = 2,
+        )
+        // A target outside the initial viewport must be revealed by the summary itself.
+        val history = cancelledHistory(running)
+        val draft = "https://fixture.invalid/draft.png"
+        state.value = DownloadsUiState(sourceUrl = draft, downloads = history + running)
+        showCompactScreen(height = 488)
+        composeRule.onNodeWithText("Active\n(1)").performClick()
+        val summary = composeRule.onNodeWithText("1 download failed · View in All")
+        summary.assertDoesNotExist()
+        composeRule.runOnIdle {
+            val failure = running.copy(
+                state = DownloadState.Failed, errorMessage = "Temporary failure. [FILE/SERVICE-503]", updatedAt = 12,
+            )
+            state.value = state.value.copy(downloads = history + failure)
+        }
+        composeRule.onNodeWithText("Active\n(0)").assertIsSelected()
+        composeRule.onNodeWithContentDescription("Retry Sky").assertDoesNotExist()
+        summary.assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertHasClickAction()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
+            .performClick()
+        summary.assertDoesNotExist()
+        composeRule.onNodeWithText("Sky").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Retry Sky").performScrollTo().performClick()
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToKey("quick-add")
+        composeRule.onNodeWithText(draft).assertExists()
+        composeRule.runOnIdle {
+            assertEquals(listOf(running.id), retried)
+            assertEquals(0, submitted.size)
+        }
+    }
+
+    @Test
+    fun doneFilterRevealsMostRecentFailureWithoutRetryForDenial() {
+        val denied = DownloadTask(
+            id = "denied", sourceUrl = "https://fixture.invalid/denied.png", title = "Denied",
+            formatPreset = DownloadFormatPreset.ImageOriginal, state = DownloadState.Failed,
+            errorMessage = "Access denied. [FILE/ACCESS-403]", createdAt = 1, updatedAt = 12,
+        )
+        val history = cancelledHistory(denied)
+        val earlier = denied.copy(id = "earlier", title = "Earlier", createdAt = 8, updatedAt = 9)
+        state.value = DownloadsUiState(downloads = listOf(earlier) + history + denied)
+        showCompactScreen(theme = ThemeMode.Dark, height = 488)
+        val summary = composeRule.onNodeWithText("2 downloads failed · View latest in All")
+        summary.assertDoesNotExist()
+        composeRule.onNodeWithText("Done\n(0)").performClick()
+        summary.assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        composeRule.onNodeWithText("Denied").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("Retry Denied").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Remove Denied from queue").performScrollTo().performClick()
+        composeRule.runOnIdle {
+            assertEquals(listOf(denied.id), deleted)
+            assertEquals(0, retried.size)
+        }
+    }
+
+    @Test
     fun emptyActionFocusesLinkWithoutSubmitting() {
         state.value = DownloadsUiState()
         showCompactScreen()
@@ -270,6 +337,13 @@ class DownloadsScreenTest {
         composeRule.onNodeWithContentDescription("Clear link").performClick()
         composeRule.onNodeWithContentDescription("Paste link").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(0, submitted.size) }
+    }
+
+    private fun cancelledHistory(sample: DownloadTask) = (7 downTo 2).map {
+        sample.copy(
+            id = "other$it", title = "Stopped $it", state = DownloadState.Cancelled,
+            createdAt = it.toLong(), updatedAt = it.toLong(), errorMessage = null,
+        )
     }
 
     private fun showCompactScreen(

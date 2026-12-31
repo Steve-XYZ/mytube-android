@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/android-browser.yml'
       - 'app/src/**/browser/**'
+      - 'app/src/**/downloads/**'
       - 'app/proguard-debug.pro'
       - 'app/src/main/java/com/mytube/android/MyTubeApp.kt'
 

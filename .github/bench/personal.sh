@@ -8,6 +8,11 @@ if [[ "$1" == build ]]; then
   umask 077
   mkdir "$lab"
   export PATH="$ANDROID_HOME/build-tools/36.0.0:$PATH"
+  # Exercise a real source upgrade from the first Personal release, rather
+  # than changing only versionCode on two builds of the same sources.
+  mkdir "$lab/first-personal"
+  git archive a3ca97aaa1e0ad7d3b3eaba345c5ba91921c83fa | tar -x -C "$lab/first-personal"
+  (cd "$lab/first-personal" && ./gradlew -PreleaseNumber=1 :app:assemblePersonal)
   for id in "${ids[@]}"; do
     work="$lab/$id"
     mkdir "$work"
@@ -31,7 +36,7 @@ if [[ "$1" == build ]]; then
         code=15
       elif [[ "$suffix" == .personal ]]; then
         variant=personal
-        code=1
+        code=2
       fi
       ./gradlew -PreleaseNumber="$code" ":app:assemble${variant^}" :app:assembleDebugAndroidTest
       # Generate the lab identity outside the checkout, only after the build.
@@ -48,13 +53,15 @@ if [[ "$1" == build ]]; then
         apksigner verify "$2"
       }
       apk="app/build/outputs/apk/$variant"
-      sign_lab "$apk/app-x86_64-$variant-unsigned.apk" "$lab/$id.apk"
+      first="$apk"
+      if [[ "$variant" == personal ]]; then first="$lab/first-personal/$apk"; fi
+      sign_lab "$first/app-x86_64-$variant-unsigned.apk" "$lab/$id.apk"
       sign_lab app/build/outputs/apk/androidTest/debug/*.apk "$lab/$id-test.apk"
       if [[ "$variant" == personal ]]; then
-        arm="$apk/app-arm64-v8a-personal-unsigned.apk"
+        arm="$first/app-arm64-v8a-personal-unsigned.apk"
         scripts/sign-personal.sh "$arm" "$lab/one.apk" FIRST-INSTALL
         if scripts/sign-personal.sh "$arm" "$lab/bad.apk" "$lab/one.apk"; then exit 1; fi
-        ./gradlew -PreleaseNumber=2 :app:assemblePersonal
+        arm="$apk/app-arm64-v8a-personal-unsigned.apk"
         sign_lab "$apk/app-x86_64-personal-unsigned.apk" "$lab/upgrade.apk"
         scripts/sign-personal.sh "$arm" "$lab/two.apk" "$lab/one.apk"
         if scripts/sign-personal.sh "$arm" "$lab/two.apk" FIRST-INSTALL; then exit 1; fi

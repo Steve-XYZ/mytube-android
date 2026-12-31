@@ -113,7 +113,7 @@ class PublicationDeathTest {
                     checkNotNull(resolver.openOutputStream(target.uri, "wt")).use { it.write(original) }
                 }
                 if (stage == Stage.VISIBLE || stage == Stage.RECORDED || stage == Stage.CANCELLED) {
-                    val saved = saves.finish(target)
+                    val saved = saves.finish(id, target)
                     check(saved.uri == target.uri)
                     if (stage == Stage.CANCELLED) check(repo.cancel(id))
                     if (stage == Stage.RECORDED) {

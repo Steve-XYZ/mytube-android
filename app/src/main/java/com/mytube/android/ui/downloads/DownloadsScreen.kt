@@ -85,6 +85,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -225,77 +226,115 @@ fun DownloadsScreen(
         }
     }
     val visible = queue.getValue(filter)
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize().semantics { paneTitle = title },
-        contentPadding = PaddingValues(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        item {
-            DownloadHeader(title, filter, queue) { filter = it }
-        }
-        item(key = "quick-add") {
-            QuickAdd(
-                uiState = uiState,
-                onPaste = onPaste,
-                onSourceUrlChanged = onSourceUrlChanged,
-                onFocusChanged = { editingUrl = it },
-                onFormatSelected = onFormatSelected,
-                error = error,
-                onEnqueue = {
-                    focusManager.clearFocus()
-                    if (filter == DownloadFilter.Completed) filter = DownloadFilter.All
-                    onEnqueue()
-                },
-            )
-        }
-        if (visible.isEmpty() && !uiState.loading) {
-            item(key = "empty:$filter") {
+    Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            item {
+                DownloadHeader(title, filter, queue) { filter = it }
+            }
+            item(key = "quick-add") {
+                QuickAdd(
+                    uiState = uiState,
+                    onPaste = onPaste,
+                    onSourceUrlChanged = onSourceUrlChanged,
+                    onFocusChanged = { editingUrl = it },
+                    onFormatSelected = onFormatSelected,
+                    error = error,
+                    onEnqueue = {
+                        focusManager.clearFocus()
+                        if (filter == DownloadFilter.Completed) filter = DownloadFilter.All
+                        onEnqueue()
+                    },
+                )
+            }
+            if (visible.isEmpty() && !uiState.loading) {
+                item(key = "empty:$filter") {
+                    Box(Modifier.animateItem().padding(horizontal = 16.dp)) {
+                        EmptyStateCard(
+                            title = stringResource(
+                                when (filter) {
+                                    DownloadFilter.All -> R.string.downloads_empty_title
+                                    DownloadFilter.Downloading -> R.string.downloads_no_active
+                                    DownloadFilter.Completed -> R.string.downloads_no_completed
+                                },
+                            ),
+                            body = stringResource(
+                                when {
+                                    filter == DownloadFilter.Completed -> R.string.downloads_completed_hint
+                                    uiState.unsupported != null -> R.string.downloads_replace_link
+                                    uiState.sourceUrl.isBlank() ->
+                                        if (offersCopiedLinks) R.string.downloads_copy_tip else R.string.downloads_empty_body
+                                    else -> R.string.downloads_ready_body
+                                },
+                            ),
+                            icon = painterResource(R.drawable.ic_download),
+                        )
+                    }
+                }
+            }
+            items(items = visible, key = DownloadTask::id) { task ->
                 Box(Modifier.animateItem().padding(horizontal = 16.dp)) {
-                    EmptyStateCard(
-                        title = stringResource(
-                            when (filter) {
-                                DownloadFilter.All -> R.string.downloads_empty_title
-                                DownloadFilter.Downloading -> R.string.downloads_no_active
-                                DownloadFilter.Completed -> R.string.downloads_no_completed
-                            },
-                        ),
-                        body = stringResource(
-                            when {
-                                filter == DownloadFilter.Completed -> R.string.downloads_completed_hint
-                                uiState.unsupported != null -> R.string.downloads_replace_link
-                                uiState.sourceUrl.isBlank() ->
-                                    if (offersCopiedLinks) R.string.downloads_copy_tip else R.string.downloads_empty_body
-                                else -> R.string.downloads_ready_body
-                            },
-                        ),
-                        icon = painterResource(R.drawable.ic_download),
-                    )
+                    if (task.state == DownloadState.Completed) {
+                        CompletedMediaRow(
+                            task = task,
+                            library = false,
+                            onOpen = { onOpen(task) },
+                            onRemove = { onDelete(task.id) },
+                            onShare = { onShare(task) },
+                            onOpenSource = { onOpenSource(task.sourceUrl) },
+                        )
+                    } else {
+                        DownloadCard(
+                            task = task,
+                            onPause = { onPause(task.id) },
+                            onResume = { onResume(task.id) },
+                            onCancel = { onCancel(task.id) },
+                            onDelete = { onDelete(task.id) },
+                        )
+                    }
                 }
             }
         }
-        items(items = visible, key = DownloadTask::id) { task ->
-            Box(Modifier.animateItem().padding(horizontal = 16.dp)) {
-                if (task.state == DownloadState.Completed) {
-                    CompletedMediaRow(
-                        task = task,
-                        library = false,
-                        onOpen = { onOpen(task) },
-                        onRemove = { onDelete(task.id) },
-                        onShare = { onShare(task) },
-                        onOpenSource = { onOpenSource(task.sourceUrl) },
-                    )
-                } else {
-                    DownloadCard(
-                        task = task,
-                        onPause = { onPause(task.id) },
-                        onResume = { onResume(task.id) },
-                        onCancel = { onCancel(task.id) },
-                        onDelete = { onDelete(task.id) },
-                    )
+        // These filters remove a row as soon as it fails. Reserve a separate
+        // action outside the scrolling list so it never obscures queue controls.
+        if (filter != DownloadFilter.All && !uiState.loading) {
+            val failed = remember(uiState.downloads) {
+                uiState.downloads.filter { it.state == DownloadState.Failed }
+            }
+            if (failed.isNotEmpty()) {
+                FailureSummary(failed.size) {
+                    val latest = failed.maxBy { it.updatedAt }
+                    keyboard?.hide()
+                    focusManager.clearFocus(force = true)
+                    filter = DownloadFilter.All
+                    // In All, the header and Quick add precede the first task.
+                    listState.requestScrollToItem(2 + uiState.downloads.indexOf(latest))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FailureSummary(count: Int, onView: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier.fillMaxWidth().background(colors.errorContainer)
+            .clickable(role = Role.Button, onClick = onView)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = pluralStringResource(R.plurals.downloads_hidden_failures, count, count),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onErrorContainer,
+        )
     }
 }
 

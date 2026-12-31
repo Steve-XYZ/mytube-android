@@ -122,6 +122,13 @@ private class PictureMarkers(private val file: RandomAccessFile) {
     }
 }
 
+internal fun checkPictureDimensions(width: Int, height: Int) {
+    if (width <= 0 || height <= 0) invalidPicture()
+    if (width.toLong() * height > 100_000_000 || maxOf(width, height) > 65535) {
+        throw DirectFileException("This picture's dimensions are too large. Choose a smaller picture.", canRetry = false)
+    }
+}
+
 /** Decode a small sample, never an arbitrary full-size remote bitmap. Preserve the original bytes. */
 internal fun decodePicture(file: File, type: String?): CheckedPicture {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -130,10 +137,7 @@ internal fun decodePicture(file: File, type: String?): CheckedPicture {
     if (type != null && extension != imageExtension(type)) invalidPicture()
     val width = options.outWidth
     val height = options.outHeight
-    if (width <= 0 || height <= 0) invalidPicture()
-    if (width.toLong() * height > 100_000_000 || maxOf(width, height) > 65535) {
-        throw DirectFileException("This picture's dimensions are too large. Choose a smaller picture.")
-    }
+    checkPictureDimensions(width, height)
 
     // Some decoders fill in missing rows or accept a truncated last frame without an error.
     RandomAccessFile(file, "r").use { data ->
