@@ -54,9 +54,10 @@ jobs:
           tools="$(find -L "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
           export PATH="$(dirname "$tools"):$ANDROID_HOME/platform-tools:$PATH"
           tag=default
-          if [[ $API == 34 ]]; then tag=google_apis; fi
+          # API 28's default package is a preview image. Use the stable Google APIs build.
+          if [[ $API -ge 28 ]]; then tag=google_apis; fi
           image="system-images;android-$API;$tag;x86_64"
-          "$tools" emulator "$image" > "$RUNNER_TEMP/sdk.log"
+          "$tools" emulator "$image" > "$RUNNER_TEMP/sdk.log" || { tail -25 "$RUNNER_TEMP/sdk.log"; exit 1; }
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
@@ -92,7 +93,7 @@ jobs:
           }
           # Deny then allow via Android's own permission prompt on 26 and 28.
           run_test bench.CompatibilityEntryTest#launcherQuickAdd 1
-          run_test download.CompatibilityStorageTest 3
+          run_test download.CompatibilityStorageTest 4
           if [[ "$API" == 34 ]]; then
             adb shell pm path com.google.android.marvin.talkback | grep package
             adb shell am force-stop "$pkg"

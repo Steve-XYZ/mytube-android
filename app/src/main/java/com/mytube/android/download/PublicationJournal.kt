@@ -78,13 +78,15 @@ internal class PublicationJournal(
             write(id, target, null)
             return target
         } catch (error: Throwable) {
-            runCatching { store.delete(target.uri) }
+            runCatching { rollbackCopy(id, target, CopyDigest()) }
             throw error
         }
     }
 
-    fun copy(id: String, target: PublishedMedia, source: File, checkActive: () -> Unit) {
-        val digest = store.copy(target, source, checkActive)
+    fun copy(
+        id: String, target: PublishedMedia, source: File, written: CopyDigest = CopyDigest(), checkActive: () -> Unit,
+    ) {
+        val digest = store.copy(target, source, written, checkActive)
         checkActive()
         write(id, target, digest)
     }
@@ -102,12 +104,13 @@ internal class PublicationJournal(
         return publishAndRecord(
             publish = {
                 job.ensureActive()
+                val written = CopyDigest()
                 val target = reserve(id, source, requestedName)
                 try {
-                    copy(id, target, source) { job.ensureActive() }
+                    copy(id, target, source, written) { job.ensureActive() }
                     job.ensureActive()
                 } catch (error: Throwable) {
-                    discard(id, target)
+                    rollbackCopy(id, target, written)
                     throw error
                 }
                 // Once unpending starts, even an exception can leave the file
@@ -129,6 +132,15 @@ internal class PublicationJournal(
     private fun discard(id: String, media: PublishedMedia) {
         store.removeReservation(media)
         entry(id).delete()
+    }
+
+    private fun rollbackCopy(id: String, target: PublishedMedia, written: CopyDigest) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            discard(id, target) // Still private and pending.
+        } else {
+            // On 8–9 another app can already have edited even a partial copy.
+            retireVisible(id, target, written.value, justWritten = true)
+        }
     }
 
     // A cancel can win even during the final Room write. Do not use a stale

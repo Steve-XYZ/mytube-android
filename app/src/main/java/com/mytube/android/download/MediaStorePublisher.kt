@@ -21,6 +21,14 @@ internal data class StoredTarget(val media: PublishedMedia, val pending: Boolean
 internal class IncompleteSave : Exception()
 internal class DestinationChanged : Exception()
 
+// Finalize once, after the copy loop exits (including on a partial write).
+// Only bytes successfully written by this attempt can authorize legacy cleanup.
+internal class CopyDigest {
+    private val hash = MessageDigest.getInstance("SHA-256")
+    fun append(buffer: ByteArray, count: Int) = hash.update(buffer, 0, count)
+    val value: ByteArray by lazy(LazyThreadSafetyMode.NONE) { hash.digest() }
+}
+
 class MediaStorePublisher(
     context: Context,
 ) {
@@ -36,7 +44,7 @@ class MediaStorePublisher(
             copy(target, file) {}
             return finish(target)
         } catch (error: Throwable) {
-            runCatching { delete(target.uri) }
+            if (error !is DestinationChanged) runCatching { delete(target.uri) }
             throw error
         }
     }
@@ -66,17 +74,24 @@ class MediaStorePublisher(
                 "Unable to create the destination file"
             }
         } catch (error: Throwable) {
-            legacyFile?.delete()
+            if (legacyFile?.length() == 0L) legacyFile.delete()
             throw error
         }
 
         return PublishedMedia(uri, mimeType, legacyFile?.name ?: displayName)
     }
 
-    internal fun copy(target: PublishedMedia, file: File, checkActive: () -> Unit): ByteArray {
+    internal fun copy(
+        target: PublishedMedia, file: File, written: CopyDigest = CopyDigest(), checkActive: () -> Unit,
+    ): ByteArray {
         val length = file.length()
         if (length == 0L) throw IncompleteSave()
-        val hash = MessageDigest.getInstance("SHA-256")
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            // A shared reservation can change even before the first write.
+            if (inspect(target)?.media?.fileName != target.fileName ||
+                resolver.openInputStream(target.uri)?.use { it.read() } != -1
+            ) throw DestinationChanged()
+        }
         val buffer = ByteArray(64 * 1024)
         var total = 0L
         checkNotNull(resolver.openOutputStream(target.uri, "w")).use { output ->
@@ -86,7 +101,7 @@ class MediaStorePublisher(
                     val count = input.read(buffer)
                     if (count < 0) break
                     output.write(buffer, 0, count)
-                    hash.update(buffer, 0, count)
+                    written.append(buffer, count)
                     total += count
                 }
             }
@@ -96,7 +111,7 @@ class MediaStorePublisher(
             if (output is FileOutputStream) output.fd.sync()
         }
         if (total != length) throw IncompleteSave()
-        val digest = hash.digest()
+        val digest = written.value
         if (!matches(target.uri, digest, checkActive)) throw IncompleteSave()
         return digest
     }

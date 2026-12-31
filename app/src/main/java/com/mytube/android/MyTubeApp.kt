@@ -331,7 +331,7 @@ fun MyTubeApp(
                     // The completed card can be offscreen or disappear from Active.
                     // Send terminal changes only, never every progress update.
                     if (context.getSystemService(AccessibilityManager::class.java).isTouchExplorationEnabled) {
-                        queueResults.tryEmit(task)
+                        queueResults.emit(task)
                     }
                     return@collect
                 }

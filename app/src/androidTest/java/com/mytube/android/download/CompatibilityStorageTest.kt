@@ -1,8 +1,12 @@
 package com.mytube.android.download
 
+import android.content.ContentUris
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.util.Log
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
@@ -13,6 +17,7 @@ import com.mytube.android.data.download.DownloadRepository
 import com.mytube.android.data.download.DownloadState
 import com.mytube.android.data.download.RoomDownloadRepository
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
@@ -49,7 +54,30 @@ class CompatibilityStorageTest {
             val stored = checkNotNull(store.inspect(PublishedMedia(uri, mimeTypeFor(source.extension), name)))
             check(!stored.pending && stored.media.fileName == name)
             check(read(uri).contentEquals(bytes))
-            if (legacy) check(legacyFile(name).readBytes().contentEquals(bytes))
+            if (legacy) {
+                verifyPublicBytes(name, bytes)
+                check(read(uri).contentEquals(bytes))
+            }
+        }
+
+        fun verifyPublicBytes(name: String, expected: ByteArray) {
+            // The provider and old emulated-storage mount can cache different
+            // lengths briefly. Reopen the public path, still requiring exact bytes.
+            val path = legacyFile(name)
+            val start = SystemClock.elapsedRealtime()
+            var reads = 0
+            while (true) {
+                val actual = path.inputStream().use { it.readBytes() }
+                if (actual.contentEquals(expected)) {
+                    if (reads > 0) Log.i("MyTubeBench", "Public ${path.extension} exact after ${SystemClock.elapsedRealtime() - start} ms")
+                    return
+                }
+                check(SystemClock.elapsedRealtime() - start < 3_000) {
+                    "Public ${path.extension} mismatch, expected=${expected.size} actual=${actual.size} stat=${path.length()}"
+                }
+                reads++
+                SystemClock.sleep(100)
+            }
         }
     }
 
@@ -147,5 +175,33 @@ class CompatibilityStorageTest {
                 created.remove(target.uri)
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    @Test fun failedCopyPreservesAnEditToTheVisibleReservation() = fixtures {
+        val id = start()
+        val marker = original + byteArrayOf(39)
+        val failure = IOException("ENOSPC")
+        val fault = object : File(source.path) {
+            override fun length(): Long {
+                // Simulate another writer between reservation and copy, only
+                // on devices where that reservation is public immediately.
+                if (legacy) {
+                    val file = legacyFile(source.name)
+                    check(file.isFile && file.length() == 0L)
+                    val files = MediaStore.Files.getContentUri("external")
+                    checkNotNull(resolver.query(files, arrayOf(MediaStore.MediaColumns._ID),
+                        "${MediaStore.MediaColumns.DATA}=?", arrayOf(file.absolutePath), null)).use {
+                        check(it.count == 1 && it.moveToFirst())
+                        created.add(ContentUris.withAppendedId(files, it.getLong(0)))
+                    }
+                    file.writeBytes(marker)
+                }
+                throw failure
+            }
+        }
+        check(runCatching { journal.save(id, fault, source.name) }.exceptionOrNull() === failure)
+        check(!journal.recover(id) && repo.get(id)?.outputUri == null)
+        if (legacy) verifyPublicBytes(source.name, marker)
     }
 }
