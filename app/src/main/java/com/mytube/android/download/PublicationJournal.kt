@@ -78,13 +78,15 @@ internal class PublicationJournal(
             write(id, target, null)
             return target
         } catch (error: Throwable) {
-            runCatching { store.delete(target.uri) }
+            runCatching { rollbackCopy(id, target, CopyDigest()) }
             throw error
         }
     }
 
-    fun copy(id: String, target: PublishedMedia, source: File, checkActive: () -> Unit) {
-        val digest = store.copy(target, source, checkActive)
+    fun copy(
+        id: String, target: PublishedMedia, source: File, written: CopyDigest = CopyDigest(), checkActive: () -> Unit,
+    ) {
+        val digest = store.copy(target, source, written, checkActive)
         checkActive()
         write(id, target, digest)
     }
@@ -102,12 +104,13 @@ internal class PublicationJournal(
         return publishAndRecord(
             publish = {
                 job.ensureActive()
+                val written = CopyDigest()
                 val target = reserve(id, source, requestedName)
                 try {
-                    copy(id, target, source) { job.ensureActive() }
+                    copy(id, target, source, written) { job.ensureActive() }
                     job.ensureActive()
                 } catch (error: Throwable) {
-                    discard(id, target)
+                    rollbackCopy(id, target, written)
                     throw error
                 }
                 // Once unpending starts, even an exception can leave the file
@@ -116,13 +119,7 @@ internal class PublicationJournal(
                 finish(id, target)
             },
             record = { media -> record(id, media) },
-            discard = { media ->
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                    retireVisible(id, media, read(id).digest)
-                } else {
-                    discard(id, media)
-                }
-            },
+            discard = { media -> retireVisible(id, media, read(id).digest, justWritten = true) },
         )
     }
 
@@ -137,17 +134,31 @@ internal class PublicationJournal(
         entry(id).delete()
     }
 
+    private fun rollbackCopy(id: String, target: PublishedMedia, written: CopyDigest) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            discard(id, target) // Still private and pending.
+        } else {
+            // On 8–9 another app can already have edited even a partial copy.
+            retireVisible(id, target, written.value, justWritten = true)
+        }
+    }
+
     // A cancel can win even during the final Room write. Do not use a stale
     // pre-hash inspection to delete a now renamed, moved or edited public file.
-    private fun retireVisible(id: String, expected: PublishedMedia, digest: ByteArray?) {
+    private fun retireVisible(
+        id: String, expected: PublishedMedia, digest: ByteArray?, justWritten: Boolean = false,
+    ) {
         fun unchangedLocation() = try {
             val current = store.inspect(expected)
             current != null && !current.pending && current.media.fileName == expected.fileName
         } catch (_: DestinationChanged) {
             false
         }
-        if (digest != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q &&
-            unchangedLocation() && store.matches(expected.uri, digest) {} && unchangedLocation()
+        // Legacy rows have no owner field. Only roll back our own fresh write,
+        // never a rediscovered public file after a restart. Check bytes on both.
+        val owned = justWritten || android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q
+        if (digest != null && owned &&
+            unchangedLocation() && store.unchangedBytes(expected, digest) && unchangedLocation()
         ) {
             discard(id, expected)
         } else {

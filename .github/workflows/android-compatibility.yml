@@ -1,0 +1,105 @@
+name: Download compatibility
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-compatibility.yml'
+      - 'app/src/**/Compatibility*Test.kt'
+      - 'app/src/**/DirectFixture.kt'
+      - 'app/src/**/DownloadPermission.kt'
+      - 'app/src/**/MediaStorePublisher.kt'
+      - 'app/src/**/PublicationJournal.kt'
+      - 'app/src/**/DownloadsScreen.kt'
+permissions:
+  contents: read
+
+jobs:
+  storage:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.repository.private == false
+    name: Downloads API ${{ matrix.api }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 28, 34]
+    env:
+      API: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build isolated dev app and original offline fixtures
+        run: |
+          if ! command -v ffmpeg; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          assets=app/src/androidTest/assets
+          mkdir -p "$assets"
+          ffmpeg -loglevel error -f lavfi -i testsrc=size=128x96 -frames:v 1 -threads 1 "$assets/photo.png"
+          ffmpeg -loglevel error -f lavfi -i sine=frequency=440:duration=3 -c:a libmp3lame "$assets/tone.mp3"
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=240x136:rate=12 -t 1 -c:v libvpx -deadline realtime "$assets/local.webm"
+          # DirectFixture requires the same unshrunk, non-debuggable dev variant as the paired tests.
+          sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/;s/isShrinkResources = true/isShrinkResources = false\n            isDebuggable = false/' app/build.gradle.kts
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+          ./gradlew --stop
+      - name: Boot a disposable emulator and run the same launcher on each API
+        shell: bash
+        run: |
+          tools="$(find -L "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -1)"
+          export PATH="$(dirname "$tools"):$ANDROID_HOME/platform-tools:$PATH"
+          tag=default
+          # API 28's default package is a preview image. Use the stable Google APIs build.
+          if [[ $API -ge 28 ]]; then tag=google_apis; fi
+          image="system-images;android-$API;$tag;x86_64"
+          "$tools" emulator "$image" > "$RUNNER_TEMP/sdk.log" || { tail -25 "$RUNNER_TEMP/sdk.log"; exit 1; }
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n storage -k "$image" -d pixel_2 -p "$ANDROID_AVD_HOME/storage.avd"
+          if [[ ! -f "$ANDROID_AVD_HOME/storage.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/storage.avd\ntarget=android-%s\n' "$ANDROID_AVD_HOME" "$API" > "$ANDROID_AVD_HOME/storage.ini"
+          fi
+          adb start-server
+          "$ANDROID_HOME/emulator/emulator" @storage -no-window -gpu swiftshader -accel on -no-snapshot -no-audio -no-boot-anim -no-metrics -memory 2048 > "$RUNNER_TEMP/emu.log" 2>&1 &
+          pid=$!
+          trap 'tail -16 "$RUNNER_TEMP/emu.log"; adb logcat -d -s MyTubeBench:I AndroidRuntime:E | tail -45' EXIT
+          for i in {1..90}; do
+            kill -0 "$pid"
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] && adb shell pm path android | grep -q package; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed)" = 1
+          adb shell pm path android | grep package
+          test "$(adb shell getprop ro.kernel.qemu)" = 1
+          test "$(adb shell getprop ro.build.version.sdk)" = "$API"
+          adb shell svc power stayon true
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard || adb shell input keyevent KEYCODE_MENU
+          pkg=com.mytube.android.dev
+          adb install -t app/build/outputs/apk/debug/*x86_64*.apk | grep Success
+          adb install -t app/build/outputs/apk/androidTest/debug/*.apk | grep Success
+          if [[ "$API" == 34 ]]; then adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS; fi
+          run_test() {
+            timeout 180 adb shell am instrument -w -e ephemeral true -e talkback "${3:-false}" \
+              -e class "com.mytube.android.$1" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$RUNNER_TEMP/tests"
+            grep -Eq "OK \\($2 tests?\\)" "$RUNNER_TEMP/tests"
+          }
+          # Deny then allow via Android's own permission prompt on 26 and 28.
+          run_test bench.CompatibilityEntryTest#launcherQuickAdd 1
+          run_test download.CompatibilityStorageTest 4
+          if [[ "$API" == 34 ]]; then
+            adb shell pm path com.google.android.marvin.talkback | grep package
+            adb shell am force-stop "$pkg"
+            adb shell settings put secure enabled_accessibility_services com.google.android.marvin.talkback/com.google.android.marvin.talkback.TalkBackService
+            adb shell settings put secure accessibility_enabled 1
+            sleep 6
+            adb shell input keyevent KEYCODE_HOME
+            run_test bench.CompatibilityEntryTest#talkBackResults 1 true
+          fi

@@ -2,6 +2,7 @@ package com.mytube.android.bench
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.test.platform.app.InstrumentationRegistry
 import com.mytube.android.MyTubeApplication
@@ -25,7 +26,9 @@ internal class DirectFixture {
     // the disposable test process and always restore it, with no production test switch.
     fun install(app: MyTubeApplication, test: () -> Unit) {
         check(app.packageName == "com.mytube.android.dev")
-        check(app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            check(app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+        }
         val engine = app.container.imageDownloadEngine
         val field = engine.javaClass.getDeclaredField("connect").apply { isAccessible = true }
         val original = field.get(engine)

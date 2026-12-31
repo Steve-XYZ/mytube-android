@@ -79,6 +79,9 @@ internal fun downloadErrorMessage(
 ): String = classify(error, preset, stage).display(stage)
 
 private fun classify(error: Throwable, preset: DownloadFormatPreset, stage: DownloadStage): Failure {
+    if (error is DestinationChanged) {
+        return Failure(Issue.STORAGE, "The save destination changed. Check Downloads and retry to save a new copy.")
+    }
     if (error is IncompleteSave) {
         return Failure(Issue.STORAGE, "The saved bytes didn’t match the download. Check free space and retry.")
     }
